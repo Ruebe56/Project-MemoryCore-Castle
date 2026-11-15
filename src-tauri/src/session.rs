@@ -731,7 +731,7 @@ pub(crate) fn wake_as(app: &AppHandle, store: &SettingsStore, host: &PtyHost, ro
     vars.extend(env::voice_env(settings.voice_id.as_deref()));
     // the drawing styles (standard appearance, turnarounds, try-on) ship beside the tools
     if let Ok(dir) = app.path().resource_dir() {
-        vars.push(("CASTLE_STYLES".into(), dir.join("styles").display().to_string()));
+        vars.push(("CASTLE_STYLES".into(), crate::tree::plain_path(&dir.join("styles"))));
     }
     vars.extend(env::video_env(settings.video_model.as_deref()));
     // Castle's block in CLAUDE.md / AGENTS.md follows the Castle version (the Neural Link's lines

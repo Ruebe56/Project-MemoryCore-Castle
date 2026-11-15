@@ -191,7 +191,7 @@ fn wake(app: &AppHandle, store: &SettingsStore, hosts: &DevHosts, slot: usize, c
     vars.extend(env::session_env(settings.cli, &|name| key::load(name), &session::tools_folder(app), env::NodePlace::Last));
     vars.extend(env::voice_env(settings.voice_id.as_deref()));
     if let Ok(dir) = app.path().resource_dir() {
-        vars.push(("CASTLE_STYLES".into(), dir.join("styles").display().to_string()));
+        vars.push(("CASTLE_STYLES".into(), crate::tree::plain_path(&dir.join("styles"))));
     }
     vars.extend(env::video_env(settings.video_model.as_deref()));
     // the door (`castle-memory`) finds the companion's memory from any project folder by this
