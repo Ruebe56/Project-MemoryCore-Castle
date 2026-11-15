@@ -146,6 +146,14 @@ function onKey(event, id) {
   const to = neighbourOf(props.tabs.map((t) => t.id), id, event.key === 'ArrowLeft' ? -1 : 1)
   if (to) emit('reorder', { from: id, to })
 }
+// When the tabs are wider than the window the bar scrolls sideways with its scrollbar hidden, so an
+// ordinary mouse wheel could never reach the last tabs. Turn a vertical wheel into a sideways scroll.
+function onWheel(event) {
+  const bar = event.currentTarget
+  if (bar.scrollWidth <= bar.clientWidth || Math.abs(event.deltaX) > Math.abs(event.deltaY)) return
+  event.preventDefault()
+  bar.scrollLeft += event.deltaY
+}
 onBeforeUnmount(() => {
   stopListening()
   window.removeEventListener('keydown', onLayoutKey)
@@ -158,7 +166,7 @@ onBeforeUnmount(() => {
   <header class="top-bar" data-tauri-drag-region>
     <!-- a client edition's own wordmark takes the place of the gem and the words -->
     <span class="title" data-tauri-drag-region><img v-if="wordmark" class="wordmark" :src="wordmark" :alt="edition.name" draggable="false" data-tauri-drag-region><template v-else><span class="gem">◆</span> MEMORYCORE {{ titleWord({ edition, userType, castleName }) }}</template><span v-if="version" class="version" :title="`${edition.name} ${version}`">v{{ version }}</span></span>
-    <nav class="tabs" :class="{ sorting: dragging }">
+    <nav class="tabs" :class="{ sorting: dragging }" @wheel="onWheel">
       <button
         v-for="tab in tabs"
         :key="tab.id"
