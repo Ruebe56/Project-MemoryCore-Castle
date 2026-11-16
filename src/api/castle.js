@@ -266,6 +266,8 @@ export const homeReminderAdd = (title, due = null) => invoke('home_reminder_add'
 export const homeNotes = () => invoke('home_notes')
 export const homeNoteSave = (id, body) => invoke('home_note_save', { id, body })
 export const homeNoteDelete = (id) => invoke('home_note_delete', { id })
+export const memoryFeeds = () => invoke('memory_feeds')
+export const feedSwitch = (feed, id, on) => invoke('feed_switch', { feed, id, on })
 // A room's shelves (room: diary | projects | library) -> [{ name, pages: [{ title, file, date }] }]
 export const memoryShelves = (room) => invoke('memory_shelves', { room })
 // LIBRARY: the member's own books (memory database) and the Spiral Library (the Portfolio, read-only)

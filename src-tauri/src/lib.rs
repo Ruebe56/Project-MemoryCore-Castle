@@ -51,6 +51,7 @@ mod door_look;
 mod door_library;
 mod emotion;
 mod env;
+mod feeds;
 mod os;
 mod files;
 mod git;
@@ -364,6 +365,8 @@ macro_rules! castle_handlers {
     ($($extra:tt)*) => {
         tauri::generate_handler![
                 get_settings,
+                feeds::memory_feeds,
+                feeds::feed_switch,
                 project_room::project_state,
                 project_room::project_shelve,
                 project_room::project_task_add,
