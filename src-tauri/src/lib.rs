@@ -67,6 +67,7 @@ mod emotion;
 #[cfg(windows)]
 mod endtree;
 mod env;
+mod feeds;
 mod os;
 mod files;
 mod git;
@@ -473,6 +474,8 @@ macro_rules! castle_handlers {
             node_setup::command_node_update_tools,
             node_memory::command_node_memory_sync,
             node_memory::command_node_memory_status,
+                feeds::memory_feeds,
+                feeds::feed_switch,
                 project_room::project_state,
                 project_room::project_shelve,
                 project_room::project_task_add,
