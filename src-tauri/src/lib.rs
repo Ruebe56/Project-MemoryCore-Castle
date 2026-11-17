@@ -163,6 +163,7 @@ mod tray;
 mod unstick;
 mod vault;
 mod update;
+mod voice_inbox;
 mod world;
 mod worlds;
 mod inbox;
@@ -1145,6 +1146,8 @@ pub fn run() {
             messages::start(app.handle());
             // the rulers' seal keys Kiyo approved, read now and daily (seal_keys.rs)
             seal_keys::start();
+            // speech (or another local helper) drops text in <memory>/inbox/voice; sent as Chat sends
+            voice_inbox::start(app.handle());
             world::restore(app.handle());
             world::watch_covered(app.handle());
             roomread::start(app.handle());
