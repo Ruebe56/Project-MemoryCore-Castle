@@ -218,6 +218,7 @@ mod unstick;
 mod vault;
 mod video_models;
 mod update;
+mod control_inbox;
 mod voice_inbox;
 mod world;
 mod worlds;
@@ -1401,6 +1402,8 @@ pub fn run() {
             seal_keys::start();
             // speech (or another local helper) drops text in <memory>/inbox/voice; sent as Chat sends
             voice_inbox::start(app.handle());
+            // Alice Pocket's Stop: <memory>/inbox/control/stop-*.txt presses Esc once (alice-fixes)
+            control_inbox::start(app.handle());
             world::restore(app.handle());
             world::watch_covered(app.handle());
             roomread::start(app.handle());
