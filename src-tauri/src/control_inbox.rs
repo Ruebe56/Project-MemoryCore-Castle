@@ -4,8 +4,14 @@
 //! `<memory folder>/inbox/control/stop-<anything>.txt` whose whole text is `stop`. Castle trusts
 //! nothing in the folder: only plain `stop-` names, only that one word, and a request older than
 //! fifteen seconds is dropped unused, so a Stop sent long ago never interrupts a later task.
-//! Nothing but Esc can be pressed through this folder, and never twice in a row: two quick Escs
+//! Nothing but Esc can be pressed through a `stop-` file, and never twice in a row: two quick Escs
 //! open Claude Code's rewind menu, so the presses keep a gap of at least two seconds.
+//!
+//! `keys-<anything>.txt` (Alice Pocket answering a question box, alice-fixes 2026-12-02): one press per
+//! line, `key:1`..`key:9`, `key:tab`, `key:enter`, or `text:<words>` (one line of printable text, at
+//! most 200 characters). Any other line, more than 40 presses, or more than 2 KB drops the whole file
+//! unpressed. The helper that writes it (the phone's PC server) only does so while a question box is
+//! open, and the keys go 0.3 s apart, the pace the box was tested at.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
@@ -17,21 +23,62 @@ const MAX_FILES: usize = 20;
 const MAX_BYTES: u64 = 64;
 const POLL: Duration = Duration::from_millis(400);
 const ESC: &[u8] = b"\x1b";
+const KEYS_MAX_BYTES: u64 = 2048;
+const KEYS_MAX: usize = 40;
+const TEXT_MAX: usize = 200;
+const KEY_GAP: Duration = Duration::from_millis(300);
 
 /// What to do with one file in the folder.
 #[derive(Debug, PartialEq)]
 pub enum Item {
     /// a fresh, well-formed Stop: press Esc (at most once a round), then delete the file
     Stop(PathBuf),
+    /// a fresh, well-formed answer: press these, in order, then delete the file
+    Keys(PathBuf, Vec<Vec<u8>>),
     /// delete the file without pressing anything (too old, too big, not the word)
     Drop(PathBuf),
 }
 
 fn plain_name(name: &str) -> bool {
     let Some(stem) = name.strip_suffix(".txt") else { return false };
-    stem.starts_with("stop-")
+    (stem.starts_with("stop-") || stem.starts_with("keys-"))
         && stem.len() <= 64
         && stem.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-')
+}
+
+fn printable(c: char) -> bool {
+    !c.is_control() && c != '\u{2028}' && c != '\u{2029}'
+}
+
+/// A keys file's presses, or None if any line is not one of the few allowed.
+pub fn parse_keys(text: &str) -> Option<Vec<Vec<u8>>> {
+    let mut out = Vec::new();
+    for line in text.split('\n') {
+        let line = line.strip_suffix('\r').unwrap_or(line);
+        if line.is_empty() {
+            continue;
+        }
+        let press: Vec<u8> = if let Some(k) = line.strip_prefix("key:") {
+            match k {
+                "tab" => b"\t".to_vec(),
+                "enter" => b"\r".to_vec(),
+                d if d.len() == 1 && ('1'..='9').contains(&d.chars().next()?) => d.as_bytes().to_vec(),
+                _ => return None,
+            }
+        } else if let Some(t) = line.strip_prefix("text:") {
+            if t.is_empty() || t.chars().count() > TEXT_MAX || !t.chars().all(printable) {
+                return None;
+            }
+            t.as_bytes().to_vec()
+        } else {
+            return None;
+        };
+        out.push(press);
+        if out.len() > KEYS_MAX {
+            return None;
+        }
+    }
+    if out.is_empty() { None } else { Some(out) }
 }
 
 /// The folder, oldest name first. Files with other names are left alone (not ours to delete).
@@ -55,10 +102,15 @@ pub fn take(dir: &Path, now: SystemTime) -> Vec<Item> {
                 .ok()
                 .and_then(|m| now.duration_since(m).ok())
                 .is_some_and(|age| age > STALE_AFTER);
-            if old || meta.len() > MAX_BYTES {
+            let keys = name.starts_with("keys-");
+            if old || meta.len() > if keys { KEYS_MAX_BYTES } else { MAX_BYTES } {
                 return Item::Drop(path);
             }
             match std::fs::read_to_string(&path) {
+                Ok(text) if keys => match parse_keys(&text) {
+                    Some(presses) => Item::Keys(path, presses),
+                    None => Item::Drop(path),
+                },
                 Ok(text) if text.trim() == "stop" => Item::Stop(path),
                 _ => Item::Drop(path),
             }
@@ -95,8 +147,24 @@ pub fn start(app: &AppHandle) {
                 }
             }
             for item in items {
-                let (Item::Stop(path) | Item::Drop(path)) = item;
-                let _ = std::fs::remove_file(path);
+                match item {
+                    // a Stop in the same round wins: an answer typed after an Esc would land in the chat box
+                    Item::Keys(path, presses) => {
+                        let host = &app.state::<crate::session::MainHost>().0;
+                        if stops == 0 && host.started().is_some() {
+                            for press in presses {
+                                if host.write(&press).is_err() {
+                                    break;
+                                }
+                                std::thread::sleep(KEY_GAP);
+                            }
+                        }
+                        let _ = std::fs::remove_file(path);
+                    }
+                    Item::Stop(path) | Item::Drop(path) => {
+                        let _ = std::fs::remove_file(path);
+                    }
+                }
             }
         }
     });
@@ -146,6 +214,46 @@ mod tests {
         assert_eq!(take(&d, later), vec![Item::Drop(d.join("stop-1.txt"))]);
         fs::write(d.join("stop-2.txt"), format!("stop{}", " ".repeat(100))).unwrap();
         assert_eq!(take(&d, SystemTime::now())[1], Item::Drop(d.join("stop-2.txt")));
+    }
+
+    #[test]
+    fn an_answer_is_pressed_key_by_key() {
+        let d = dir("keys");
+        fs::write(d.join("keys-001.txt"), "key:4\ntext:Durian, the king\nkey:enter\nkey:1\nkey:3\nkey:tab\nkey:1").unwrap();
+        let items = take(&d, SystemTime::now());
+        assert_eq!(items, vec![Item::Keys(d.join("keys-001.txt"), vec![
+            b"4".to_vec(), b"Durian, the king".to_vec(), b"\r".to_vec(), b"1".to_vec(), b"3".to_vec(),
+            b"\t".to_vec(), b"1".to_vec(),
+        ])]);
+    }
+
+    #[test]
+    fn only_the_allowed_presses_ever_get_through() {
+        for bad in [
+            "key:0", "key:10", "key:esc", "key:a", "key:up", "key: 1", "KEY:1", "1", "stop", "",
+            "text:", "text:\u{1b}[200~rm -rf", "text:a\tb", "text:bell\u{7}", "text:\u{9b}31m",
+            "key:1\nkey:esc", "key:1\nrm -rf /",
+        ] {
+            assert_eq!(parse_keys(bad), None, "{bad:?}");
+        }
+        assert_eq!(parse_keys(&format!("text:{}", "x".repeat(201))), None);
+        assert_eq!(parse_keys(&"key:1\n".repeat(41)), None);
+        assert_eq!(parse_keys("key:9\r\nkey:enter\r\n"), Some(vec![b"9".to_vec(), b"\r".to_vec()]));
+        assert_eq!(parse_keys("text:Teh tarik, kurang manis"), Some(vec![b"Teh tarik, kurang manis".to_vec()]));
+    }
+
+    #[test]
+    fn a_bad_keys_file_is_dropped_whole() {
+        let d = dir("badkeys");
+        fs::write(d.join("keys-1.txt"), "key:1\nkey:esc\nkey:1").unwrap();
+        fs::write(d.join("keys-2.txt"), format!("key:1\n{}", "text:x\n".repeat(400))).unwrap();
+        let items = take(&d, SystemTime::now());
+        assert_eq!(items, vec![Item::Drop(d.join("keys-1.txt")), Item::Drop(d.join("keys-2.txt"))]);
+        fs::remove_file(d.join("keys-1.txt")).unwrap();      // take() only decides; the watcher deletes
+        fs::remove_file(d.join("keys-2.txt")).unwrap();
+        fs::write(d.join("keys-3.txt"), "key:2").unwrap();
+        let later = SystemTime::now() + STALE_AFTER + Duration::from_secs(1);
+        assert_eq!(take(&d, later), vec![Item::Drop(d.join("keys-3.txt"))], "an old answer is never typed");
     }
 
     #[test]
