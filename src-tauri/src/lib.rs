@@ -179,6 +179,7 @@ mod vault;
 mod update;
 mod control_inbox;
 mod voice_inbox;
+mod voice_state;
 mod world;
 mod worlds;
 mod inbox;
@@ -367,6 +368,8 @@ macro_rules! castle_handlers {
     ($($extra:tt)*) => {
         tauri::generate_handler![
                 get_settings,
+                voice_state::voice_ears,
+                voice_state::voice_mic,
                 feeds::memory_feeds,
                 feeds::feed_switch,
                 project_room::project_state,
