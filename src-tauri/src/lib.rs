@@ -161,6 +161,7 @@ mod vault;
 mod update;
 mod control_inbox;
 mod voice_inbox;
+mod voice_state;
 mod world;
 mod worlds;
 
@@ -543,6 +544,8 @@ pub fn run() {
             browser_library::vault_forget,
             providers::provider_switch_status,
             providers::provider_switch_cancel,
+            voice_state::voice_ears,
+            voice_state::voice_mic,
             chat::chat_history,
             save_settings,
             choose_folder,
