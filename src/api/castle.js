@@ -113,6 +113,9 @@ export const providerSwitchStatus = () => invoke('provider_switch_status')
 export const providerSwitchCancel = () => invoke('provider_switch_cancel')
 // the member does not wait for the reply being written
 export const providerSwitchNow = () => invoke('provider_switch_now')
+// the companion's ears in the header (alice-fixes, #473): the listener's state, and the mic button
+export const voiceEars = () => invoke('voice_ears')
+export const voiceMic = (mode) => invoke('voice_mic', { mode })
 export const onProviderChanged = (handler) => listen('provider-changed', handler)
 // A DEV tab's chat uses the room `dev:<slot>` (devRoom): its history, reads, sends and media are routed
 // to the dev_* commands below; every other room goes to the core exactly as before.

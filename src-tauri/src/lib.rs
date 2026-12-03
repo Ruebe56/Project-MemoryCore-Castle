@@ -220,6 +220,7 @@ mod video_models;
 mod update;
 mod control_inbox;
 mod voice_inbox;
+mod voice_state;
 mod world;
 mod worlds;
 mod inbox;
@@ -476,6 +477,8 @@ macro_rules! castle_handlers {
             node_setup::command_node_update_tools,
             node_memory::command_node_memory_sync,
             node_memory::command_node_memory_status,
+                voice_state::voice_ears,
+                voice_state::voice_mic,
                 feeds::memory_feeds,
                 feeds::feed_switch,
                 project_room::project_state,
