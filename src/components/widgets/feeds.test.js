@@ -1,7 +1,26 @@
 import { describe, expect, it } from 'vitest'
-import { STALE_MS, anyBusy, isStale, staleNote } from './feeds.js'
+import { STALE_MS, anyBusy, isStale, pick, staleNote } from './feeds.js'
 
 const now = new Date('2026-11-16T10:30:00+08:00').getTime()
+
+describe('which feeds a card shows', () => {
+  const all = [{ name: 'senses' }, { name: 'power' }, { name: 'weather' }]
+  it('the POWER card shows only power', () => {
+    expect(pick(all, 'power').map((f) => f.name)).toEqual(['power'])
+  })
+  it('the FEEDS card shows the rest, never power', () => {
+    expect(pick(all, '', ['power']).map((f) => f.name)).toEqual(['senses', 'weather'])
+  })
+  it('no only and no skip shows every feed, as before', () => {
+    expect(pick(all).map((f) => f.name)).toEqual(['senses', 'power', 'weather'])
+  })
+  it('a missing power feed leaves its card empty, not showing the others', () => {
+    expect(pick([{ name: 'senses' }], 'power')).toEqual([])
+  })
+  it('keeps "not read yet" as it is', () => {
+    expect(pick(null, 'power')).toBe(null)
+  })
+})
 
 describe('feeds', () => {
   it('a fresh feed is not stale', () => {
