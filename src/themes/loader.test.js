@@ -4,6 +4,7 @@ import { DEFAULT_THEME_ID, SKINS, builtInThemes, keepForEdition, orbsOf, skinCla
 describe('a theme\'s widget skin', () => {
   it('gives HOME the class of a skin Castle knows, and nothing for any other name', () => {
     expect(skinClass({ widgetSkin: 'carved-wood' })).toBe('skin-carved-wood')
+    expect(skinClass({ widgetSkin: 'amethyst-glass' })).toBe('skin-amethyst-glass')
     expect(skinClass({ widgetSkin: 'neon-tiger' })).toBe('')
     expect(skinClass({})).toBe('')
     expect(skinClass(null)).toBe('')
