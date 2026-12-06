@@ -1011,7 +1011,8 @@ watch(settingsStamp, () => {
           <SweepWidget v-else-if="id === 'sweep'" :theme-look="theme?.sweep?.look ?? ''" />
           <UsageWidget v-else-if="id === 'usage'" :stamp="settingsStamp" />
           <CreditWidget v-else-if="isCreditWidget(id)" :widget="id" />
-          <FeedsWidget v-else-if="id === 'feeds'" />
+          <FeedsWidget v-else-if="id === 'feeds'" :skip="['power']" />
+          <FeedsWidget v-else-if="id === 'power'" only="power" />
           <HomeCards v-else :kind="id" :data="home" :backup="backup" :database="database" @open="openMemoryFile" @changed="loadHome" @backup="onBackupCard" @database="onDatabaseCard" />
           <button
             v-if="!arranging"
