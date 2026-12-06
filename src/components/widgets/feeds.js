@@ -18,6 +18,14 @@ export function staleNote(feed, now = Date.now()) {
   return minutes < 120 ? `not updated for ${minutes} min` : `not updated for ${Math.round(minutes / 60)} h`
 }
 
+// Which feeds one card shows (Alice, Dec 6 2026: POWER gets its own card). `only` names the one feed
+// this card is for; otherwise every feed except those in `skip`. Pure.
+export function pick(feeds, only = '', skip = []) {
+  if (!Array.isArray(feeds)) return feeds
+  if (only) return feeds.filter((f) => f?.name === only)
+  return feeds.filter((f) => !skip.includes(f?.name))
+}
+
 // Is any switch in these feeds still moving (the writer says busy)?
 export function anyBusy(feeds) {
   return (feeds || []).some((f) => (f.rows || []).some((r) => r.switch === 'busy'))

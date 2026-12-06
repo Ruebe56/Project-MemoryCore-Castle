@@ -1,11 +1,14 @@
 <script setup>
 // HOME's FEEDS card: one small status list per `<memory folder>/feeds/*.json`. The companion (or
 // any script) writes those files; Castle only reads them, every 20 seconds while HOME is visible.
-import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { memoryFeeds, feedSwitch } from '../../api/castle.js'
-import { staleNote, anyBusy } from './feeds.js'
+import { staleNote, anyBusy, pick } from './feeds.js'
 
-const feeds = ref(null)
+// `only`: this card shows that one feed (the POWER widget); `skip`: feeds that have their own card.
+const props = defineProps({ only: { type: String, default: '' }, skip: { type: Array, default: () => [] } })
+const all = ref(null)
+const feeds = computed(() => pick(all.value, props.only, props.skip))
 const now = ref(Date.now())
 const pressed = ref({}) // "feed/id" -> true while a press waits for the feed to answer
 const error = ref('')
@@ -16,7 +19,7 @@ async function read() {
   now.value = Date.now()
   if (document.visibilityState !== 'visible') return
   try {
-    feeds.value = await memoryFeeds()
+    all.value = await memoryFeeds()
   } catch {
     // The last reading stays.
   }
@@ -67,6 +70,7 @@ onBeforeUnmount(() => {
 <template>
   <section class="widget card feeds">
     <p v-if="!feeds" class="empty">Checking…</p>
+    <p v-else-if="!feeds.length && only" class="empty">No {{ only }} feed yet. A companion can write it to feeds/{{ only }}.json.</p>
     <p v-else-if="!feeds.length" class="empty">No feeds yet. A companion can write them to feeds/*.json in the memory folder.</p>
     <div v-for="f in feeds" :key="f.name" class="feed" :class="{ stale: staleNote(f, now) }">
       <h3><span class="icon">◉</span>{{ f.title }}<span v-if="staleNote(f, now)" class="note">{{ staleNote(f, now) }}</span></h3>
