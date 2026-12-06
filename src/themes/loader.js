@@ -22,7 +22,7 @@ export function keepForEdition(list, editionTheme = EDITION_THEME) {
 }
 
 // The widget skins Castle knows (themes/skins.css); a theme names one with "widgetSkin".
-export const SKINS = ['prism-lines', 'carved-wood', 'sunset-glass', 'bioluminescent', 'ripple-glass', 'windmill-cloud', 'lighthouse-beam', 'still-water']
+export const SKINS = ['prism-lines', 'carved-wood', 'sunset-glass', 'bioluminescent', 'ripple-glass', 'windmill-cloud', 'lighthouse-beam', 'still-water', 'amethyst-glass']
 
 // The class HOME adds for a theme's skin, or '' (an unknown name changes nothing).
 export function skinClass(theme) {
