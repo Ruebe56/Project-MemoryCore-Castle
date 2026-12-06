@@ -83,38 +83,49 @@
   box-shadow: inset 0 0 14px rgba(200, 255, 170, 0.08);
 }
 
-/* ---------- amethyst-glass (Alice's Rainy Study, Dec 6 2026): deep violet frosted glass, a lavender
-   rim, lamplight glowing along the top edge and a small faceted amethyst in the corner. Static: no motion. ---------- */
-.home.glass.skin-amethyst-glass .widget,
-.home.glass.skin-amethyst-glass .terminal-panel {
+/* ---------- amethyst-glass (Alice's Rainy Study, Dec 6 2026): glassmorphism in violet. Clear frosted panes
+   over the picture (his word: "use glasmorphism ... if you dont want to hide"): a soft white sheen, a light
+   rim brighter on top, the blur saturating the scene behind, and a small faceted amethyst in the corner.
+   The tint and the blur come from the theme (--widget-background, --panel-background, --glass-blur), so a
+   theme can make the panes clearer or frostier without touching this file. Static: no motion. ---------- */
+.home.glass.skin-amethyst-glass .widget {
   background:
     url("data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='18' viewBox='0 0 16 18'%3E%3Cpath d='M8 1L15 6L8 17L1 6Z' fill='%23b98cff' fill-opacity='0.9'/%3E%3Cpath d='M1 6H15M8 1L5 6L8 17L11 6Z' stroke='%23f1e4ff' stroke-width='0.8' fill='none' stroke-opacity='0.8'/%3E%3C/svg%3E") no-repeat top 9px right 10px,
-    linear-gradient(180deg, rgba(226, 200, 255, 0.18), rgba(226, 200, 255, 0) 26px),
-    radial-gradient(120% 70% at 50% -8%, rgba(176, 118, 255, 0.24), transparent 62%),
-    linear-gradient(165deg, rgba(66, 32, 116, 0.60), rgba(24, 11, 50, 0.66));
-  border: 1px solid rgba(214, 182, 255, 0.50);
+    linear-gradient(135deg, rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0.04) 42%, rgba(255, 255, 255, 0) 62%),
+    var(--widget-background);
+  border: 1px solid rgba(255, 255, 255, 0.20);
+  border-top-color: rgba(255, 255, 255, 0.40);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(150%);
+  backdrop-filter: blur(var(--glass-blur)) saturate(150%);
   box-shadow:
-    inset 0 1px 0 rgba(244, 228, 255, 0.50),
-    inset 0 0 18px rgba(176, 120, 255, 0.10),
-    0 0 18px rgba(155, 89, 182, 0.28),
-    0 6px 22px rgba(8, 2, 20, 0.45);
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    0 0 18px rgba(155, 89, 182, 0.18),
+    0 8px 30px rgba(8, 2, 24, 0.38);
+  text-shadow: 0 1px 2px rgba(12, 4, 30, 0.55);
 }
 .home.glass.skin-amethyst-glass .terminal-panel {
   background:
-    linear-gradient(180deg, rgba(226, 200, 255, 0.14), rgba(226, 200, 255, 0) 30px),
-    linear-gradient(165deg, rgba(52, 24, 96, 0.62), rgba(20, 9, 42, 0.70));
+    linear-gradient(135deg, rgba(255, 255, 255, 0.10), rgba(255, 255, 255, 0.02) 40%, rgba(255, 255, 255, 0) 60%),
+    var(--panel-background);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-top-color: rgba(255, 255, 255, 0.34);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(140%);
+  backdrop-filter: blur(var(--glass-blur)) saturate(140%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 10px 36px rgba(8, 2, 24, 0.40);
 }
 .home.glass.skin-amethyst-glass .widget h3,
 .home.glass.skin-amethyst-glass .widget .title {
-  color: #e6d3ff;
+  color: #efe2ff;
   letter-spacing: 0.08em;
-  text-shadow: 0 0 8px rgba(185, 140, 255, 0.45);
+  text-shadow: 0 0 8px rgba(185, 140, 255, 0.45), 0 1px 2px rgba(12, 4, 30, 0.6);
 }
 .home.glass.skin-amethyst-glass .widget-slot > .widget-close {
-  border-color: rgba(214, 182, 255, 0.7);
-  background: linear-gradient(160deg, rgba(110, 60, 180, 0.8), rgba(40, 16, 80, 0.85));
-  box-shadow: 0 0 8px rgba(185, 140, 255, 0.45);
-  color: #f1e4ff;
+  border-color: rgba(255, 255, 255, 0.45);
+  background: rgba(120, 80, 200, 0.35);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  box-shadow: 0 0 8px rgba(185, 140, 255, 0.40);
+  color: #f6edff;
 }
 
 /* The three below follow the designs Kiyo chose on Nov 20 2026 (Project Resources/Design/theme-*).
