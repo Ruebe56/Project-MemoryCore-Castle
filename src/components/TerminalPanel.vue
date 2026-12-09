@@ -10,6 +10,7 @@ import ProfileView from '../views/profile/ProfileView.vue'
 import { isTerminalReply } from './terminalreply.js'
 import { isMac, modKey } from '../platform.js'
 import QuickActions from './QuickActions.vue'
+import ToLatestButton from './ToLatestButton.vue'
 import {
   clipboardCopy,
   clipboardPaste,
@@ -181,6 +182,25 @@ let term
 let fit
 let observer
 let fitTimer
+
+// alice-fixes (2026-12-09): the arrow back to the newest line when the member scrolls up the Log.
+const logAway = ref(false)
+const logUnseen = ref(false)
+let logLastBase = 0
+function checkLogScroll() {
+  const buffer = term?.buffer?.active
+  if (!buffer) return
+  const away = buffer.viewportY < buffer.baseY - 1
+  if (away && buffer.baseY > logLastBase && logAway.value) logUnseen.value = true
+  if (!away) logUnseen.value = false
+  logAway.value = away
+  logLastBase = buffer.baseY
+}
+function logToLatest() {
+  term?.scrollToBottom()
+  logAway.value = false
+  logUnseen.value = false
+}
 const stopListening = []
 
 function readWidth() {
@@ -330,6 +350,9 @@ onMounted(async () => {
   term.loadAddon(new Unicode11Addon())
   term.unicode.activeVersion = '11'
   term.open(surface.value)
+  term.onScroll(checkLogScroll)
+  term.onWriteParsed(checkLogScroll)
+  surface.value.querySelector('.xterm-viewport')?.addEventListener('scroll', checkLogScroll, { passive: true })
   term.attachCustomKeyEventHandler(clipboardKeys)
   surface.value.addEventListener('contextmenu', onRightClick)
   term.onData((data) => {
@@ -538,6 +561,7 @@ defineExpose({ wake, screenLines, writeToSession, addPaths, addText })
 
     <div class="body">
     <div v-show="view === 'log'" ref="surface" class="surface"></div>
+    <ToLatestButton v-if="view === 'log' && logAway" class="log-to-latest" :unseen="logUnseen" @go="logToLatest" />
     <div v-show="view === 'chat'" class="chat-area">
       <ChatView
         ref="chat"
