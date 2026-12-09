@@ -86,6 +86,9 @@ export const providerSwitchCancel = () => invoke('provider_switch_cancel')
 // the companion's ears in the header (alice-fixes, #473): the listener's state, and the mic button
 export const voiceEars = () => invoke('voice_ears')
 export const voiceMic = (mode) => invoke('voice_mic', { mode })
+// alice-fixes: the ears' microphone picker in Settings > Companion
+export const voiceMicList = () => invoke('voice_mic_list')
+export const voiceMicChoose = (name) => invoke('voice_mic_choose', { name })
 export const onProviderChanged = (handler) => listen('provider-changed', handler)
 // A DEV tab's chat uses the room `dev:<slot>` (devRoom): its history, reads, sends and media are routed
 // to the dev_* commands below; every other room goes to the core exactly as before.

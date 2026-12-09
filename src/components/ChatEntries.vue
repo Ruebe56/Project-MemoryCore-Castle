@@ -1,6 +1,7 @@
 <script setup>
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import MarkdownText from './MarkdownText.vue'
+import ToLatestButton from './ToLatestButton.vue'
 import { chooseLine, isDesignGroup } from './designpick.js'
 import { isCompanionVoice, songOf, soundName } from './chatItems.js'
 import { readsClaudeScreen } from './providers.js'
@@ -90,12 +91,37 @@ const toBottom = () => {
 let stick = true
 let watching = null
 let following = null
+// alice-fixes: an arrow back to the newest message once the member has scrolled away (a misclick
+// or a wheel in VR sends the chat far up), with a dot when something new arrived meanwhile.
+const away = ref(false)
+const unseen = ref(false)
 const onScroll = () => {
   const el = scroller.value
-  if (el && el.clientHeight > 0) stick = nearBottom()
+  if (el && el.clientHeight > 0) {
+    stick = nearBottom()
+    away.value = !stick
+    if (stick) unseen.value = false
+  }
 }
 const follow = () => {
   if (stick) toBottom()
+}
+// the dot means a new message, not a picture loading or the window resizing
+watch(
+  () => props.items.length,
+  (now, before) => {
+    if (now > before && away.value) unseen.value = true
+  },
+)
+function toLatest() {
+  const el = scroller.value
+  if (!el) return
+  stick = true
+  away.value = false
+  unseen.value = false
+  const calm = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
+  if (calm || typeof el.scrollTo !== 'function') toBottom()
+  else el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' })
 }
 onMounted(() => {
   const el = scroller.value
@@ -119,10 +145,11 @@ onBeforeUnmount(() => {
   following?.disconnect()
 })
 
-defineExpose({ nearBottom, toBottom })
+defineExpose({ nearBottom, toBottom, toLatest })
 </script>
 
 <template>
+  <div class="feed">
   <div ref="scroller" class="messages" aria-live="polite">
     <p v-if="status === 'waiting'" class="quiet">The chat appears as soon as {{ companion }} starts talking.</p>
     <p v-else-if="status === 'unreadable'" class="quiet">
@@ -250,9 +277,20 @@ defineExpose({ nearBottom, toBottom })
     </div>
   </div>
 
+  <ToLatestButton v-if="away" class="to-latest" :unseen="unseen" @go="toLatest" />
+  </div>
 </template>
 
 <style scoped>
+/* holds the scroller and the arrow, which must not scroll with the lines */
+.feed {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+
 .messages {
   display: flex;
   flex-direction: column;

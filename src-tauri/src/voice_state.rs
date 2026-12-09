@@ -76,6 +76,63 @@ pub fn ask(dir: &Path, mode: &str) -> Result<(), String> {
     std::fs::rename(&tmp, dir.join("request.txt")).map_err(|e| format!("Could not ask the mic: {e}"))
 }
 
+// ---- The microphone picker in Settings (alice-fixes, 2026-12-09) ----------------------------------
+// The listener lists its mics in `devices.json` (active, chosen, devices); Settings shows them while
+// the ears are on, and a pick goes back as `choose.txt`, one line naming a mic from that same list.
+// Castle only ever names a mic the listener itself listed, and the listener checks it again.
+
+const LIST_MAX_BYTES: u64 = 16 * 1024;
+const NAME_MAX: usize = 120;
+const DEVICES_MAX: usize = 32;
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct MicList {
+    /// the mic the ears are listening to now ("" when none)
+    pub active: String,
+    /// the mic last chosen (the active one may be a fallback)
+    pub chosen: String,
+    pub devices: Vec<String>,
+}
+
+fn clean_name(v: Option<&serde_json::Value>) -> Option<String> {
+    let s = v?.as_str()?.trim();
+    (s.chars().count() <= NAME_MAX && !s.contains(['\n', '\r'])).then(|| s.to_string())
+}
+
+/// The listener's mic list, or None when it is missing, too big or broken.
+pub fn read_list(dir: &Path) -> Option<MicList> {
+    let path = dir.join("devices.json");
+    let meta = std::fs::metadata(&path).ok()?;
+    if !meta.is_file() || meta.len() > LIST_MAX_BYTES {
+        return None;
+    }
+    let json: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).ok()?).ok()?;
+    let mut devices: Vec<String> = Vec::new();
+    for d in json.get("devices")?.as_array()?.iter().take(DEVICES_MAX) {
+        if let Some(name) = clean_name(Some(d)).filter(|n| !n.is_empty()) {
+            if !devices.contains(&name) {
+                devices.push(name);
+            }
+        }
+    }
+    Some(MicList {
+        active: clean_name(json.get("active")).unwrap_or_default(),
+        chosen: clean_name(json.get("chosen")).unwrap_or_default(),
+        devices,
+    })
+}
+
+/// Ask the listener for a mic: only a name from its own list. Written whole (temp file, then rename).
+pub fn choose(dir: &Path, name: &str) -> Result<(), String> {
+    let list = read_list(dir).ok_or("The ears have not listed their microphones yet.")?;
+    if !list.devices.iter().any(|d| d == name) {
+        return Err(format!("{name:?} is not one of the microphones the ears can hear."));
+    }
+    let tmp = dir.join("choose.txt.tmp");
+    std::fs::write(&tmp, name).map_err(|e| format!("Could not choose the microphone: {e}"))?;
+    std::fs::rename(&tmp, dir.join("choose.txt")).map_err(|e| format!("Could not choose the microphone: {e}"))
+}
+
 fn folder(app: &AppHandle) -> Option<PathBuf> {
     app.state::<crate::settings::SettingsStore>().get().memory_folder.map(PathBuf::from)
 }
@@ -94,6 +151,23 @@ pub async fn voice_ears(app: AppHandle) -> Ears {
 pub async fn voice_mic(mode: String, app: AppHandle) -> Result<(), String> {
     let f = folder(&app).ok_or("No memory folder is set.")?;
     ask(&mic_dir(&f), &mode)
+}
+
+/// Settings' microphone list: only while the ears are on (with no listener, no picker).
+#[tauri::command]
+pub async fn voice_mic_list(app: AppHandle) -> Option<MicList> {
+    let dir = mic_dir(&folder(&app)?);
+    if read(&dir, SystemTime::now()).state == "off" {
+        return None;
+    }
+    read_list(&dir)
+}
+
+/// Settings' microphone picker.
+#[tauri::command]
+pub async fn voice_mic_choose(name: String, app: AppHandle) -> Result<(), String> {
+    let f = folder(&app).ok_or("No memory folder is set.")?;
+    choose(&mic_dir(&f), &name)
 }
 
 #[cfg(test)]
@@ -187,5 +261,45 @@ mod tests {
             assert!(ask(&d, bad).is_err(), "{bad:?}");
         }
         assert_eq!(fs::read_to_string(d.join("request.txt")).unwrap(), "alice", "a refused ask leaves the last one");
+    }
+
+    const PICO: &str = "Microphone (PicoStreamingMicrophone)";
+    const ATR: &str = "Microphone (ATR2100x-USB Microphone)";
+
+    fn list(d: &Path, text: &str) {
+        fs::write(d.join("devices.json"), text).unwrap();
+    }
+
+    #[test]
+    fn the_list_is_read_and_cleaned() {
+        let d = dir("list");
+        assert_eq!(read_list(&d), None, "no file");
+        list(&d, &format!(r#"{{"active":"{ATR}","chosen":"{ATR}","devices":["{ATR}","{PICO}","{ATR}","","a\nb",5]}}"#));
+        assert_eq!(
+            read_list(&d),
+            Some(MicList { active: ATR.into(), chosen: ATR.into(), devices: vec![ATR.into(), PICO.into()] })
+        );
+        list(&d, "not json");
+        assert_eq!(read_list(&d), None);
+        list(&d, r#"{"active":"x"}"#);
+        assert_eq!(read_list(&d), None, "no devices array");
+        list(&d, &format!(r#"{{"devices":["{}"],"pad":"{}"}}"#, ATR, "x".repeat(20_000)));
+        assert_eq!(read_list(&d), None, "too big");
+        list(&d, &format!(r#"{{"devices":["{}"]}}"#, "m".repeat(121)));
+        assert_eq!(read_list(&d).unwrap().devices, Vec::<String>::new(), "a name too long is dropped");
+    }
+
+    #[test]
+    fn a_pick_must_be_a_listed_mic() {
+        let d = dir("choose");
+        assert!(choose(&d, PICO).is_err(), "no list yet");
+        list(&d, &format!(r#"{{"active":"{ATR}","chosen":"{ATR}","devices":["{ATR}","{PICO}"]}}"#));
+        choose(&d, PICO).unwrap();
+        assert_eq!(fs::read_to_string(d.join("choose.txt")).unwrap(), PICO);
+        assert!(!d.join("choose.txt.tmp").exists());
+        for bad in ["Microphone (Not Here)", "", "../MIC", &format!("{PICO}\n{ATR}")] {
+            assert!(choose(&d, bad).is_err(), "{bad:?}");
+        }
+        assert_eq!(fs::read_to_string(d.join("choose.txt")).unwrap(), PICO, "a refused pick leaves the last one");
     }
 }

@@ -554,6 +554,8 @@ pub fn run() {
             providers::provider_switch_cancel,
             voice_state::voice_ears,
             voice_state::voice_mic,
+            voice_state::voice_mic_list,
+            voice_state::voice_mic_choose,
             chat::chat_history,
             save_settings,
             choose_folder,
