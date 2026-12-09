@@ -13,6 +13,8 @@ import SettingText from '../../components/settings/SettingText.vue'
 import SettingPill from '../../components/settings/SettingPill.vue'
 import LaunchPane from './LaunchPane.vue'
 import { valueOf } from '../../components/settings/settingsDefaults.js'
+import GlassSelect from '../../components/GlassSelect.vue'
+import { voiceMicChoose, voiceMicList } from '../../api/castle.js'
 import { providerSwitch, roomCompanionRefresh, avatarClear, avatarGet, avatarSet, chooseFolder, choosePicture, openUrl, setupApply, setupCheckCli, setupInspect, voiceStudioStatus } from '../../api/castle.js'
 import { SETTINGS_PAGE } from './settingsPage.js'
 
@@ -116,9 +118,29 @@ async function clearAvatar() {
   emit('saved')
 }
 
+// ---------- Ears: which microphone the listener hears (alice-fixes, 2026-12-09) ----------
+// Shown only while the ears run (the listener lists its mics); a pick goes back to it at once.
+const mics = ref(null)
+async function loadMics() {
+  mics.value = await voiceMicList().catch(() => null)
+}
+async function chooseMic(name) {
+  if (!name || name === mics.value?.active) return
+  try {
+    await voiceMicChoose(name)
+  } catch (reason) {
+    rows.failed('ears-mic', String(reason?.message ?? reason))
+    return
+  }
+  rows.saved('ears-mic')
+  // the listener switches within a second or two; read the list again to show it
+  setTimeout(loadMics, 2500)
+}
+
 onMounted(async () => {
   avatar.value = await avatarGet().catch(() => null)
   await checkVoice()
+  await loadMics()
 })
 </script>
 
@@ -280,10 +302,35 @@ onMounted(async () => {
       <button :disabled="!settings.voicestudioOn" @click="checkVoice">Check again</button>
     </SettingRow>
   </SettingGroup>
+
+  <SettingGroup id="ears" title="Ears" :tip="`Which microphone ${companionLabel}'s ears listen to, for example the VR headset's mic while you play. It shows only while the ears are running.`">
+    <SettingRow
+      id="ears-mic"
+      label="Microphone"
+      :description="!mics ? 'The ears are off. Start them to choose a microphone.' : mics.active && mics.chosen && mics.active !== mics.chosen ? 'The chosen one is missing, so the ears use this one.' : 'Takes effect in a second or two.'"
+      :disabled="!mics"
+    >
+      <GlassSelect
+        v-if="mics"
+        class="ears-mic"
+        :model-value="mics.active || mics.chosen"
+        :options="mics.devices"
+        :disabled="locked"
+        aria-label="Microphone"
+        @update:model-value="chooseMic"
+      />
+      <button @click="loadMics">Check again</button>
+    </SettingRow>
+  </SettingGroup>
 </template>
 
 <style scoped src="./settings-page.css"></style>
 <style scoped>
+/* mic names are long ("Microphone (PicoStreamingMicrophone)") */
+.ears-mic {
+  width: 280px;
+  max-width: 100%;
+}
 .feel-chips {
   display: flex;
   flex-wrap: wrap;

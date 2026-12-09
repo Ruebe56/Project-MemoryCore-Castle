@@ -477,6 +477,8 @@ macro_rules! castle_handlers {
             node_setup::command_node_update_tools,
             node_memory::command_node_memory_sync,
             node_memory::command_node_memory_status,
+                voice_state::voice_mic_list,
+                voice_state::voice_mic_choose,
                 voice_state::voice_ears,
                 voice_state::voice_mic,
                 feeds::memory_feeds,
