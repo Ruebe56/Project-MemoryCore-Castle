@@ -305,6 +305,41 @@ pub fn asks_fresh(screen_plain: &str) -> bool {
     lines.len() - at <= NEAR_END && [stuck, compacting, compacted].iter().all(|m| m.is_none_or(|i| i < at))
 }
 
+/// True when the companion's last words in the session's record are the fresh-start line: walking back, the first
+/// real turn line must be hers, call no tool, and end with that line alone. The member's line after it, or a tool
+/// at work, gives false. The record is asked as well as the screen because a full-screen Claude Code draws its
+/// lines by moving the cursor, so the raw screen holds no line that stands alone (alice-fixes 2026-12-27: her
+/// answer of 4:31 PM was in the record and never read from the screen). Pure.
+pub fn record_asks_fresh<'a>(lines: impl DoubleEndedIterator<Item = &'a str>) -> bool {
+    for line in lines.rev() {
+        if !line.contains("\"type\":\"assistant\"") && !line.contains("\"type\":\"user\"") {
+            continue;
+        }
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else { continue };
+        let is = |k: &str| v.get(k).and_then(serde_json::Value::as_bool) == Some(true);
+        let kind = v.get("type").and_then(|t| t.as_str()).unwrap_or("");
+        if !matches!(kind, "assistant" | "user") || is("isSidechain") || is("isMeta") {
+            continue;
+        }
+        let Some(blocks) = v.pointer("/message/content").and_then(|c| c.as_array()).filter(|_| kind == "assistant") else { return false };
+        let of = |b: &serde_json::Value, t: &str| b.get("type").and_then(|x| x.as_str()) == Some(t);
+        if blocks.iter().any(|b| of(b, "tool_use")) {
+            return false;
+        }
+        // a line of thinking alone tells nothing: her words stand in another line of the same answer
+        let Some(text) = blocks.iter().rev().find(|b| of(b, "text")).and_then(|b| b.get("text")).and_then(|t| t.as_str()) else { continue };
+        return text.lines().rev().find(|l| !l.trim().is_empty()).is_some_and(is_fresh_line);
+    }
+    false
+}
+
+/// The newest record of the Claude Code session running in `folder` since `since`.
+fn record_of(folder: &std::path::Path, since: SystemTime) -> Option<std::path::PathBuf> {
+    use crate::transcript::claude;
+    let name = claude::project_folder_name(folder.display().to_string().trim_end_matches(['\\', '/']));
+    claude::newest_record(&claude::projects_root()?.join(name), since)
+}
+
 /// True when a compact done is the last word: no stuck line, running compact or fresh-start ask came
 /// after it. An older compact still on the screen above a newer ask is not taken for the new one. Pure.
 pub fn compact_finished(screen_plain: &str) -> bool {
@@ -435,9 +470,7 @@ struct RecordLook {
 impl RecordLook {
     /// The finished hand compact of the Claude Code session running in `folder` since `since`, if its record says so.
     fn look(&mut self, folder: &std::path::Path, since: SystemTime) -> Option<Boundary> {
-        use crate::transcript::claude;
-        let name = claude::project_folder_name(folder.display().to_string().trim_end_matches(['\\', '/']));
-        let record = claude::newest_record(&claude::projects_root()?.join(name), since)?;
+        let record = record_of(folder, since)?;
         let modified = std::fs::metadata(&record).and_then(|m| m.modified()).ok()?;
         if self.last.as_ref() != Some(&(record.clone(), modified)) {
             self.found = record_tail(&record).and_then(|text| record_compact(text.lines()));
@@ -692,6 +725,12 @@ pub fn home_starts_fresh(screen_plain: &str, session: u64, tried: Option<u64>) -
     stuck(screen_plain) && tried != Some(session)
 }
 
+/// Whether the home chat's record ends with her fresh-start line (read only while a notice waits for an answer).
+fn home_record_asks_fresh(app: &AppHandle, since: SystemTime) -> bool {
+    let Some(folder) = app.state::<crate::settings::SettingsStore>().get().memory_folder else { return false };
+    record_of(std::path::Path::new(&folder), since).and_then(|r| record_tail(&r)).is_some_and(|text| record_asks_fresh(text.lines()))
+}
+
 /// Starts the watch: one thread reading every running Claude Code DEV tab's screen, and the home
 /// chat's, every 15 seconds. A tab's watch starts over when a new session takes it; a stuck home chat
 /// is never compacted, it starts fresh.
@@ -713,7 +752,7 @@ pub fn start(app: AppHandle) {
                 let companion = app.state::<crate::settings::SettingsStore>().get().companion_name.filter(|n| !n.trim().is_empty()).unwrap_or_else(|| "Your companion".into());
                 tell(&app, None, if asks { choice_line(&companion) } else { String::new() }.as_str());
             }
-            if let (Some((id, _)), Some(screen)) = (main.started(), screen) {
+            if let (Some((id, since)), Some(screen)) = (main.started(), screen) {
                 if home_starts_fresh(&screen, id, home_tried) {
                     home_tried = Some(id);
                     let app = app.clone();
@@ -721,7 +760,8 @@ pub fn start(app: AppHandle) {
                         let _ = crate::fresh_start::start_fresh(&app, true);
                     });
                 } else if crate::phone_fresh::on(&app.state::<crate::settings::SettingsStore>().get())
-                    && crate::phone_fresh::acts_on(asks_fresh(&screen), crate::phone_fresh::armed(), id, home_phone)
+                    && crate::phone_fresh::acts_on(true, crate::phone_fresh::armed(), id, home_phone)
+                    && (asks_fresh(&screen) || home_record_asks_fresh(&app, since))
                 {
                     // the member said yes on the phone: HOME's own Start fresh, waiting for her turn to end
                     home_phone = Some(id);
@@ -811,6 +851,27 @@ mod tests {
         assert_eq!(record_compact(r#"{"type":"assistant","message":{"content":"x"}}"#.lines()), None);
         let b = Boundary { id: "b-1".into(), at: Some(T0) };
         assert!(boundary_is_new(&b, T0 - 60) && !boundary_is_new(&b, T0 + 60), "an older session's compact is never answered");
+    }
+
+    #[test]
+    fn her_fresh_line_is_read_from_the_record_and_only_as_her_last_words() {
+        // the lines the talk of Dec 27 2026 really ended with, shortened
+        const YES: &str = r#"{"isSidechain":false,"type":"user","message":{"role":"user","content":"yes"}}"#;
+        const HERS: &str = r#"{"isSidechain":false,"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"ALICE ASKS: FRESH START"}]}}"#;
+        const END: [&str; 3] = [r#"{"type":"system","subtype":"stop_hook_summary"}"#, r#"{"type":"system","subtype":"turn_duration","durationMs":5}"#, r#"{"type":"last-prompt","lastPrompt":"yes"}"#];
+        let asks = |lines: &[&str]| record_asks_fresh(lines.iter().copied());
+        assert!(asks(&[YES, HERS, END[0], END[1], END[2]]));
+        assert!(asks(&[YES, &HERS.replace("ALICE ASKS", "Good, one moment.\\n\\nLYRA ASKS")]), "words before it, any companion's name");
+        let thinking = r#"{"type":"assistant","message":{"content":[{"type":"thinking","thinking":"x"}]}}"#;
+        assert!(asks(&[YES, HERS, thinking]), "a line of thinking alone tells nothing");
+        assert!(!asks(&[HERS, YES]), "the member spoke after it");
+        assert!(!asks(&[YES, &HERS.replace("FRESH START", "FRESH START\\nand one more thing")]), "not her last words");
+        assert!(!asks(&[YES, &HERS.replace("ALICE", "When you say yes I write ALICE")]), "a sentence that names it");
+        assert!(!asks(&[YES, HERS, r#"{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash"}]}}"#]), "a tool is at work");
+        assert!(!asks(&[YES, &HERS.replace("\"isSidechain\":false", "\"isSidechain\":true")]), "a helper's words are not hers");
+        let notice = serde_json::json!({ "type": "user", "message": { "content": crate::phone_fresh::notice(85, "Alice") } }).to_string();
+        assert!(!asks(&[&notice]), "Castle's own notice is never her answer");
+        assert!(!asks(&[]));
     }
 
     #[test]
