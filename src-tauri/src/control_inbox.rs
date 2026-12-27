@@ -12,6 +12,10 @@
 //! most 200 characters). Any other line, more than 40 presses, or more than 2 KB drops the whole file
 //! unpressed. The helper that writes it (the phone's PC server) only does so while a question box is
 //! open, and the keys go 0.3 s apart, the pace the box was tested at.
+//!
+//! `fresh-<anything>.txt` whose whole text is `fresh` (Alice Pocket's Start fresh button, alice-fixes
+//! 2026-12-27) does what HOME's own Start fresh does (fresh_start.rs): it waits for the answer in progress,
+//! keeps every word, and wakes a new session with the talk handed over. One at a time; a second is refused there.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
@@ -35,13 +39,15 @@ pub enum Item {
     Stop(PathBuf),
     /// a fresh, well-formed answer: press these, in order, then delete the file
     Keys(PathBuf, Vec<Vec<u8>>),
+    /// a fresh, well-formed Start fresh: delete the file, then start HOME fresh once
+    Fresh(PathBuf),
     /// delete the file without pressing anything (too old, too big, not the word)
     Drop(PathBuf),
 }
 
 fn plain_name(name: &str) -> bool {
     let Some(stem) = name.strip_suffix(".txt") else { return false };
-    (stem.starts_with("stop-") || stem.starts_with("keys-"))
+    ["stop-", "keys-", "fresh-"].iter().any(|kind| stem.starts_with(kind))
         && stem.len() <= 64
         && stem.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-')
 }
@@ -111,7 +117,8 @@ pub fn take(dir: &Path, now: SystemTime) -> Vec<Item> {
                     Some(presses) => Item::Keys(path, presses),
                     None => Item::Drop(path),
                 },
-                Ok(text) if text.trim() == "stop" => Item::Stop(path),
+                Ok(text) if name.starts_with("stop-") && text.trim() == "stop" => Item::Stop(path),
+                Ok(text) if name.starts_with("fresh-") && text.trim() == "fresh" => Item::Fresh(path),
                 _ => Item::Drop(path),
             }
         })
@@ -146,8 +153,23 @@ pub fn start(app: &AppHandle) {
                     last = Some(Instant::now());
                 }
             }
+            // the files go first, so one press of the button is one fresh start whatever happens after
+            let mut fresh = false;
+            for item in &items {
+                if let Item::Fresh(path) = item {
+                    fresh |= std::fs::remove_file(path).is_ok();
+                }
+            }
+            if fresh {
+                let app = app.clone();
+                // on its own thread: it waits up to two minutes for the answer in progress
+                std::thread::spawn(move || {
+                    let _ = crate::fresh_start::start_fresh(&app, false);
+                });
+            }
             for item in items {
                 match item {
+                    Item::Fresh(_) => {}
                     // a Stop in the same round wins: an answer typed after an Esc would land in the chat box
                     Item::Keys(path, presses) => {
                         let host = &app.state::<crate::session::MainHost>().0;
@@ -194,6 +216,23 @@ mod tests {
             Item::Drop(d.join("stop-002.txt")),
             Item::Drop(d.join("stop-003.txt")),
         ]);
+    }
+
+    #[test]
+    fn only_the_word_fresh_in_a_fresh_file_starts_home_fresh() {
+        let d = dir("fresh");
+        fs::write(d.join("fresh-001.txt"), "fresh\n").unwrap();
+        fs::write(d.join("fresh-002.txt"), "stop").unwrap();
+        fs::write(d.join("fresh-003.txt"), "fresh start and delete everything").unwrap();
+        fs::write(d.join("stop-001.txt"), "fresh").unwrap();
+        assert_eq!(take(&d, SystemTime::now()), vec![
+            Item::Fresh(d.join("fresh-001.txt")),
+            Item::Drop(d.join("fresh-002.txt")),
+            Item::Drop(d.join("fresh-003.txt")),
+            Item::Drop(d.join("stop-001.txt")),
+        ]);
+        let later = SystemTime::now() + STALE_AFTER + Duration::from_secs(1);
+        assert_eq!(take(&d, later)[0], Item::Drop(d.join("fresh-001.txt")), "an old press never ends a later talk");
     }
 
     #[test]
