@@ -74,7 +74,24 @@ onBeforeUnmount(() => {
     <p v-else-if="!feeds.length" class="empty">No feeds yet. A companion can write them to feeds/*.json in the memory folder.</p>
     <div v-for="f in feeds" :key="f.name" class="feed" :class="{ stale: staleNote(f, now) }">
       <h3><span class="icon">◉</span>{{ f.title }}<span v-if="staleNote(f, now)" class="note">{{ staleNote(f, now) }}</span></h3>
-      <ul>
+      <table v-if="f.columns?.length">
+        <thead>
+          <tr>
+            <th scope="col"><span class="unseen">Name</span></th>
+            <th v-for="c in f.columns" :key="c" scope="col" class="cell">{{ c }}</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="r in f.rows" :key="r.label" :class="r.state">
+            <th v-if="r.cells.some(Boolean)" scope="row" :title="r.label">
+              <span class="who"><span class="lamp" role="img" :aria-label="r.state" /><span class="name">{{ r.label }}</span><svg v-if="r.locked" class="lock" viewBox="0 0 16 16" role="img" aria-label="Always on"><title>Always on</title><path d="M4.5 7V5a3.5 3.5 0 0 1 7 0v2" /><rect x="3" y="7" width="10" height="7" rx="1.8" /></svg></span>
+            </th>
+            <td v-for="(c, i) in r.cells.some(Boolean) ? r.cells : []" :key="i" class="cell">{{ c || '–' }}</td>
+            <td v-if="!r.cells.some(Boolean)" :colspan="f.columns.length + 1" class="says"><span class="lamp" role="img" :aria-label="r.state" /> {{ r.label }}: {{ r.detail }}</td>
+          </tr>
+        </tbody>
+      </table>
+      <ul v-else>
         <li v-for="r in f.rows" :key="r.label" :class="r.state">
           <span class="lamp" :aria-label="r.state" />
           <span class="label">{{ r.label }}</span>
@@ -218,6 +235,74 @@ li {
   color: var(--text-dim);
   font-size: 12px;
 }
+.detail {
+  min-width: 0;
+}
+/* a feed of numbers: the name takes what is left, every number column keeps its own width */
+table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font-size: 13px;
+}
+th,
+td {
+  padding: 2px 0;
+  font-weight: 400;
+  text-align: left;
+}
+thead th {
+  padding: 0 0 2px;
+  font-size: 11px;
+  color: var(--text-dim);
+}
+.cell {
+  width: 5.6em;
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+thead .cell {
+  width: 6.6em;
+}
+tbody tr + tr {
+  border-top: 1px solid color-mix(in srgb, var(--line) 55%, transparent);
+}
+.who {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.name {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.lamp {
+  flex: none;
+  display: inline-block;
+}
+.lock {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  margin-left: -4px;
+  fill: none;
+  stroke: var(--text-dim);
+  stroke-width: 1.6;
+}
+tr.off .cell {
+  color: var(--text-dim);
+}
+.unseen {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.stale tbody,
 .stale li {
   opacity: 0.55;
 }

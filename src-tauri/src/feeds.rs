@@ -15,6 +15,10 @@
 //! (`{"feed","id","action":"start"|"stop","at"}`); whoever writes the feed reads that inbox and
 //! decides what to do. Castle still runs nothing, and it writes a request only for a row the
 //! feed itself offered a switch on.
+//!
+//! A feed of numbers may be a table: `"columns": ["Now", "This month"]`, and in each row
+//! `"cells": ["7 W", "3.3 kWh"]` in the same order, `"locked": true` for a small lock by the name.
+//! `detail` is still what a Castle without tables shows.
 
 use serde::Serialize;
 use serde_json::Value;
@@ -26,6 +30,7 @@ const MAX_BYTES: u64 = 64 * 1024;
 const MAX_TEXT: usize = 80;
 const MAX_ID: usize = 32;
 const MAX_INBOX: usize = 20;
+const MAX_COLUMNS: usize = 4;
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -37,6 +42,10 @@ pub struct FeedRow {
     pub id: String,
     /// `on`, `off` or `busy` when the row offers a switch, else None
     pub switch: Option<String>,
+    /// one text per column of the feed, or none when the feed is no table
+    pub cells: Vec<String>,
+    /// a small lock by the name: this one is never switched
+    pub locked: bool,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -47,6 +56,8 @@ pub struct Feed {
     pub title: String,
     /// as the file gave it (ISO 8601), or empty
     pub updated: String,
+    /// the headings of a table (after the name), or none
+    pub columns: Vec<String>,
     pub rows: Vec<FeedRow>,
 }
 
@@ -89,23 +100,33 @@ fn state(v: Option<&Value>) -> String {
     }
 }
 
+fn texts(v: Option<&Value>, most: usize) -> Vec<String> {
+    v.and_then(Value::as_array).map(|a| a.iter().take(most).map(|x| text(Some(x))).collect()).unwrap_or_default()
+}
+
 /// One feed from the file's text, or None when it is not a feed.
 pub fn parse(name: &str, raw: &str) -> Option<Feed> {
     let v: Value = serde_json::from_str(raw).ok()?;
     let obj = v.as_object()?;
     let rows = obj.get("rows")?.as_array()?;
+    let columns = texts(obj.get("columns"), MAX_COLUMNS);
     let rows: Vec<FeedRow> = rows
         .iter()
         .filter_map(|r| r.as_object())
         .map(|r| {
             let id = text(r.get("id"));
             let switch = switch(r.get("switch"), &id);
+            // every row has as many cells as there are columns, so nothing can shift
+            let mut cells = texts(r.get("cells"), columns.len());
+            cells.resize(columns.len(), String::new());
             FeedRow {
                 label: text(r.get("label")),
                 state: state(r.get("state")),
                 detail: text(r.get("detail")),
                 id: if safe_name(&id) { id } else { String::new() },
                 switch,
+                cells,
+                locked: r.get("locked").and_then(Value::as_bool).unwrap_or(false),
             }
         })
         .filter(|r| !r.label.is_empty())
@@ -116,6 +137,7 @@ pub fn parse(name: &str, raw: &str) -> Option<Feed> {
         name: name.to_string(),
         title: if title.is_empty() { name.to_uppercase() } else { title },
         updated: text(obj.get("updated")),
+        columns,
         rows,
     })
 }
@@ -200,6 +222,24 @@ mod tests {
         let f = parse("x", r#"{"rows":[{"label":"A","state":"<script>"}]}"#).unwrap();
         assert_eq!(f.rows[0].state, "plain");
         assert_eq!(f.title, "X");
+    }
+
+    #[test]
+    fn a_table_has_one_cell_for_every_column() {
+        let f = parse("power", r#"{"columns":["Now","This month"],"rows":[{"label":"Fan","cells":["7 W","3.3 kWh","extra"]},{"label":"Lab","locked":true,"cells":["9 W"]},{"label":"Strip","detail":"not answering"}]}"#).unwrap();
+        assert_eq!(f.columns, ["Now", "This month"]);
+        assert_eq!(f.rows[0].cells, ["7 W", "3.3 kWh"]);
+        assert_eq!(f.rows[1].cells, ["9 W", ""]);
+        assert!(f.rows[1].locked && !f.rows[0].locked);
+        assert_eq!(f.rows[2].cells, ["", ""]);
+    }
+
+    #[test]
+    fn a_plain_feed_has_no_cells_and_columns_are_capped() {
+        let f = parse("x", r#"{"rows":[{"label":"A","cells":["1"]}]}"#).unwrap();
+        assert!(f.columns.is_empty() && f.rows[0].cells.is_empty());
+        assert_eq!(parse("x", r#"{"columns":["1","2","3","4","5","6"],"rows":[]}"#).unwrap().columns.len(), MAX_COLUMNS);
+        assert!(parse("x", r#"{"columns":"Now","rows":[]}"#).unwrap().columns.is_empty());
     }
 
     #[test]
