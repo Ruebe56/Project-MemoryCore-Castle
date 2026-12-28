@@ -238,11 +238,10 @@ li {
 .detail {
   min-width: 0;
 }
-/* a feed of numbers: the name takes what is left, every number column keeps its own width */
+/* a feed of numbers: each number column is as wide as its longest number, the name gets all the rest */
 table {
   width: 100%;
   border-collapse: collapse;
-  table-layout: fixed;
   font-size: 13px;
 }
 th,
@@ -257,21 +256,22 @@ thead th {
   color: var(--text-dim);
 }
 .cell {
-  width: 5.6em;
+  width: 1%;
+  padding-left: 12px;
   text-align: right;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
-thead .cell {
-  width: 6.6em;
-}
 tbody tr + tr {
   border-top: 1px solid color-mix(in srgb, var(--line) 55%, transparent);
+}
+tbody th {
+  max-width: 0;
 }
 .who {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   min-width: 0;
 }
 .name {
