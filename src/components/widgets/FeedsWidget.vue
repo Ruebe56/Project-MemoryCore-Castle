@@ -91,25 +91,30 @@ onBeforeUnmount(() => {
           </tr>
         </tbody>
       </table>
-      <ul v-else>
-        <li v-for="r in f.rows" :key="r.label" :class="r.state">
-          <span class="lamp" :aria-label="r.state" />
-          <span class="label">{{ r.label }}</span>
-          <span class="detail">{{ r.detail }}</span>
-          <button
-            v-if="r.switch"
-            type="button"
-            class="switch"
-            :class="switchOf(f, r)"
-            role="switch"
-            :aria-checked="r.switch === 'on'"
-            :disabled="switchOf(f, r) === 'busy'"
-            :title="switchOf(f, r) === 'busy' ? 'Switching…' : r.switch === 'on' ? `Turn ${r.label} off` : `Turn ${r.label} on`"
-            @click="flip(f, r)"
-          ><span class="knob" /></button>
-          <span v-else />
-        </li>
-      </ul>
+      <table v-else class="list">
+        <tbody>
+          <tr v-for="r in f.rows" :key="r.label" :class="r.state">
+            <th scope="row" :title="r.label">
+              <span class="who"><span class="lamp" role="img" :aria-label="r.state" /><span class="name">{{ r.label }}</span></span>
+            </th>
+            <td class="about" :title="r.detail">{{ r.detail }}</td>
+            <td v-if="f.rows.some((x) => x.switch)" class="flip">
+              <button
+                v-if="r.switch"
+                type="button"
+                class="switch"
+                :class="switchOf(f, r)"
+                role="switch"
+                :aria-checked="r.switch === 'on'"
+                :aria-label="r.label"
+                :disabled="switchOf(f, r) === 'busy'"
+                :title="switchOf(f, r) === 'busy' ? 'Switching…' : r.switch === 'on' ? `Turn ${r.label} off` : `Turn ${r.label} on`"
+                @click="flip(f, r)"
+              ><span class="knob" /></button>
+            </td>
+          </tr>
+        </tbody>
+      </table>
     </div>
     <p v-if="error" class="err">{{ error }}</p>
   </section>
@@ -142,20 +147,6 @@ h3 {
   font-size: 11px;
   letter-spacing: 0;
   color: var(--text-dim);
-}
-ul {
-  display: grid;
-  gap: 5px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-li {
-  display: grid;
-  grid-template-columns: 10px 6.5em minmax(0, 1fr) 26px;
-  gap: 10px;
-  align-items: center;
-  font-size: 13px;
 }
 .switch {
   position: relative;
@@ -228,15 +219,9 @@ li {
   background: #e06a6a;
   opacity: 0.9;
 }
-.detail {
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  color: var(--text-dim);
-  font-size: 12px;
-}
-.detail {
-  min-width: 0;
+.flip .switch {
+  display: inline-block;
+  vertical-align: middle;
 }
 /* a feed of numbers: each number column is as wide as its longest number, the name gets all the rest */
 table {
@@ -279,6 +264,33 @@ tbody th {
   white-space: nowrap;
   text-overflow: ellipsis;
 }
+/* a list of states: the name is always whole, the words end on one line, the switches have a column of their own */
+.list th {
+  width: 1%;
+  max-width: none;
+  padding: 1px 0;
+}
+.list .name {
+  max-width: 11em;
+}
+.list td {
+  padding: 1px 0;
+}
+.list .about {
+  max-width: 0;
+  padding-left: 12px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  text-align: right;
+  font-size: 12px;
+  color: var(--text-dim);
+}
+.list .flip {
+  width: 36px;
+  text-align: right;
+  line-height: 0;
+}
 .lamp {
   flex: none;
   display: inline-block;
@@ -302,8 +314,7 @@ tr.off .cell {
   overflow: hidden;
   clip-path: inset(50%);
 }
-.stale tbody,
-.stale li {
+.stale tbody {
   opacity: 0.55;
 }
 .empty {

@@ -30,6 +30,13 @@ export function staleWords(observedAt, now = Date.now()) {
   return `as of ${new Date(observedAt).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}`
 }
 
+// Which CLIs the card lists: one that is not on this computer says so only when there is nothing else to show.
+export function listed(answer) {
+  const all = Array.isArray(answer) ? answer : []
+  const here = all.filter((u) => u?.status !== 'not_installed')
+  return here.length ? here : all
+}
+
 const STATUS = {
   not_installed: 'Not installed',
   signed_out: 'Sign in to see usage',

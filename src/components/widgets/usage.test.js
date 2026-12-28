@@ -1,10 +1,20 @@
 import { describe, expect, it } from 'vitest'
-import { level, resetWords, rows, staleWords, windowNow } from './usage.js'
+import { level, listed, resetWords, rows, staleWords, windowNow } from './usage.js'
 
 const now = new Date('2026-11-11T03:00:00').getTime()
 const hours = (h) => now + h * 3600e3
 
 describe('usage card', () => {
+  it('leaves out a CLI that is not on this computer, unless nothing else is left', () => {
+    const claude = { cli: 'claude', status: 'ok' }
+    const codex = { cli: 'codex', status: 'not_installed' }
+    const out = { cli: 'codex', status: 'signed_out' }
+    expect(listed([claude, codex])).toEqual([claude])
+    expect(listed([claude, out])).toEqual([claude, out])
+    expect(listed([codex])).toEqual([codex])
+    expect(listed(null)).toEqual([])
+  })
+
   it('treats a window past its reset time as started over', () => {
     expect(windowNow({ usedPercent: 100, resetsAt: hours(-1) }, now)).toEqual({ usedPercent: 0, resetsAt: null, startedOver: true })
     expect(windowNow({ usedPercent: 40, resetsAt: hours(2) }, now).usedPercent).toBe(40)

@@ -3,7 +3,7 @@
 // asks the CLIs at most every five minutes; the card is switched on or off in WIDGETS.
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { cliUsage } from '../../api/castle.js'
-import { rows } from './usage.js'
+import { listed, rows } from './usage.js'
 
 // Changes whenever Settings saves, so a CLI switched on or off there shows or goes at once.
 const props = defineProps({ stamp: { type: Number, default: 0 } })
@@ -28,7 +28,9 @@ async function read() {
   }
 }
 
-const clis = computed(() => (Array.isArray(usage.value) ? usage.value : []).map((u) => ({ ...u, card: rows(u, now.value) })))
+const clis = computed(() => listed(usage.value).map((u) => ({ ...u, card: rows(u, now.value) })))
+// one CLI needs no column for its name: it stands beside the title, and the bars get the card's whole width
+const solo = computed(() => clis.value.length === 1)
 
 onMounted(() => {
   read()
@@ -38,12 +40,12 @@ onBeforeUnmount(() => clearInterval(timer))
 </script>
 
 <template>
-  <section class="widget card usage">
-    <h3><span class="icon">◔</span>USAGE</h3>
+  <section class="widget card usage" :class="{ solo }">
+    <h3><span class="icon">◔</span>USAGE<span v-if="solo" class="whose">{{ clis[0].label }}<template v-if="clis[0].card.stale"> {{ clis[0].card.stale }}</template></span><span v-if="solo && clis[0].card.bars.some((b) => b.note.startsWith('resets '))" class="when">resets</span></h3>
     <p v-if="!usage" class="empty">Checking…</p>
     <p v-else-if="!clis.length" class="empty">No usage to show yet.</p>
     <div v-for="u in clis" :key="u.cli" class="cli">
-      <p class="name">{{ u.label }}<span v-if="u.card.stale" class="stale">{{ u.card.stale }}</span></p>
+      <p v-if="!solo" class="name">{{ u.label }}<span v-if="u.card.stale" class="stale">{{ u.card.stale }}</span></p>
       <div class="bars">
         <p v-if="u.card.message" class="empty">{{ u.card.message }}</p>
         <template v-for="(b, i) in u.card.bars" :key="`${i}-${b.label}`">
@@ -52,7 +54,7 @@ onBeforeUnmount(() => clearInterval(timer))
           <span class="label">{{ b.short }}</span>
           <span class="track"><span class="fill" :style="{ width: `${Math.min(100, b.percent)}%` }" /></span>
           <span class="percent">{{ b.percent }}%</span>
-          <span class="note">{{ b.note }}</span>
+          <span class="note">{{ solo ? b.note.replace(/^resets /, '') : b.note }}</span>
         </div>
         </template>
       </div>
@@ -82,6 +84,34 @@ h3 {
   grid-template-columns: 6.4em minmax(0, 1fr);
   gap: 10px;
   align-items: start;
+}
+.solo .cli {
+  display: block;
+}
+.solo h3 {
+  display: flex;
+  align-items: baseline;
+}
+.solo .bar-row {
+  grid-template-columns: 2.4em minmax(2em, 1fr) 2.8em auto;
+}
+.solo .note {
+  min-width: 7em;
+  text-align: right;
+}
+.when {
+  margin-left: auto;
+  font-size: 12px;
+  font-weight: 400;
+  letter-spacing: 0;
+  color: var(--text-dim);
+}
+.whose {
+  font-weight: 400;
+  margin-left: 10px;
+  font-size: 12px;
+  letter-spacing: 0;
+  color: var(--text-dim);
 }
 .cli + .cli {
   margin-top: 8px;

@@ -173,8 +173,8 @@ function due(date) {
     <template v-else-if="kind === 'backup'">
       <p v-if="!backup" class="empty">Checking…</p>
       <template v-else-if="backup.ready">
-        <p class="facts">{{ ago(backup.lastBackup) }} · {{ backup.changed }} changed</p>
-        <button @click="$emit('backup')">Back up now</button>
+        <p class="facts pair"><span>{{ ago(backup.lastBackup) }}</span><span>{{ backup.changed }} changed</span></p>
+        <button class="whole" @click="$emit('backup')">Back up now</button>
       </template>
       <template v-else>
         <p class="empty">{{ backup.visibility === 'PUBLIC' ? 'Stopped: your backup repository is public.' : 'Not ready yet.' }}</p>
@@ -359,6 +359,16 @@ button.tick:disabled {
   margin: 0 0 6px;
   font-size: 13px;
   color: var(--text-dim);
+}
+.pair {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+  white-space: nowrap;
+}
+.whole {
+  width: 100%;
 }
 .growth-line {
   display: flex;
