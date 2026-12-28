@@ -698,10 +698,11 @@ pub fn voice_id(value: Option<String>) -> Option<String> {
 }
 
 /// HOME's widgets, by id (the theme's `widgets` keys).
-pub const WIDGETS: [&str; 24] = [
+pub const WIDGETS: [&str; 26] = [
     "clock", "gauges", "weather", "solat", "pet", "music", "disks", "sentinel", "automations", "calendar", "sweep", "usage", "today", "notes", "projects", "diary", "dreams", "growth", "backup", "database",
     // HOME's credit widgets, each shown once its key is saved
     "credit-openai", "credit-seedance", "credit-suno", "credit-elevenlabs",
+    "feeds", "power",
 ];
 /// Widgets that are off until the member switches them on.
 pub const WIDGET_OPT_IN: [&str; 4] = ["weather", "solat", "pet", "music"];
@@ -1636,6 +1637,23 @@ mod tests {
         assert_eq!(s.widget_places["all"]["calendar"], WidgetPlace { left: 62.0, top: 55.0 });
         assert!(!s.widget_places["all"].contains_key("ghost"));
         assert_eq!(s.widgets_off, ["calendar"], "the off switch of the new cards is kept too");
+    }
+
+    #[test]
+    fn every_widget_home_knows_keeps_its_place_and_its_switch() {
+        // a widget missing from WIDGETS loses its place, size and switch on every save
+        let js = include_str!("../../src/components/widgets/widgetplaces.js");
+        let list = js.split("export const WIDGETS = [").nth(1).and_then(|s| s.split("\n]").next()).unwrap();
+        let ids: Vec<&str> = list.split("{ id: '").skip(1).filter_map(|s| s.split('\'').next()).collect();
+        assert!(ids.len() > 20, "the list was read: {ids:?}");
+        for id in &ids {
+            assert!(WIDGETS.contains(id), "{id} is on HOME but not in WIDGETS");
+        }
+        assert_eq!(ids.len(), WIDGETS.len());
+        let s: Settings = serde_json::from_str(r#"{"widgetSnap":false,"widgetsOff":["notes"],"widgetGrid":{"notes":{"x":2.4,"y":3.15,"w":1.6,"h":1.75}}}"#).unwrap();
+        let s = s.normalized();
+        assert_eq!(s.widget_grid["notes"], WidgetCell { x: 2.4, y: 3.15, w: 1.6, h: 1.75 });
+        assert_eq!(s.widgets_off, ["notes"]);
     }
 
     #[test]
