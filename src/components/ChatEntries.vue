@@ -323,20 +323,10 @@ defineExpose({ nearBottom, toBottom })
   overflow-wrap: anywhere;
 }
 
-/* the companion's words are plain text on the panel, no card, as wide as the chat */
 .companion .bubble {
-  max-width: 100%;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid var(--line);
   border-top-left-radius: 4px;
-}
-
-.companion .bubble .time {
-  right: auto;
-  left: 12px;
-}
-
-/* clear of the time, which sits at the left here */
-.companion .bubble .reaction {
-  left: 72px;
 }
 
 .member .bubble {
