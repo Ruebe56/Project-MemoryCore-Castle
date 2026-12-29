@@ -153,7 +153,7 @@ defineExpose({ nearBottom, toBottom })
       <div v-if="item.kind === 'message'" class="row" :class="item.entry.role">
         <div class="bubble" :class="item.dev?.length ? `dev dev-${item.dev[0].state}` : null">
           <span v-if="item.entry.by" class="by">{{ item.entry.by }}</span>
-          <div class="bubble-body"><MarkdownText :text="item.shown ?? item.entry.text" size="chat" /></div>
+          <MarkdownText :text="item.shown ?? item.entry.text" size="chat" />
           <div v-if="item.dev?.length" class="dev-chips">
             <button
               v-for="chip in item.dev"
@@ -292,7 +292,7 @@ defineExpose({ nearBottom, toBottom })
   min-height: 0;
   overflow-y: auto;
   padding: 4px 6px 8px 0;
-  /* the chat's own bar, in the theme's own colours like a long message's */
+  /* the chat's own bar, in the theme's own colours: the only one, a long message shows whole */
   scrollbar-width: var(--scrollbar-width);
   scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
 }
@@ -303,15 +303,6 @@ defineExpose({ nearBottom, toBottom })
   margin-bottom: 2px;
   color: var(--accent);
   font-size: 11px;
-}
-
-/* a long message scrolls inside itself; its time and ticks stay at its foot */
-.bubble-body {
-  max-height: min(46vh, 460px);
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  scrollbar-width: var(--scrollbar-width);
-  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
 }
 
 .row {
@@ -332,10 +323,20 @@ defineExpose({ nearBottom, toBottom })
   overflow-wrap: anywhere;
 }
 
+/* the companion's words are plain text on the panel, no card, as wide as the chat */
 .companion .bubble {
-  background: rgba(255, 255, 255, 0.08);
-  border: 1px solid var(--line);
+  max-width: 100%;
   border-top-left-radius: 4px;
+}
+
+.companion .bubble .time {
+  right: auto;
+  left: 12px;
+}
+
+/* clear of the time, which sits at the left here */
+.companion .bubble .reaction {
+  left: 72px;
 }
 
 .member .bubble {
