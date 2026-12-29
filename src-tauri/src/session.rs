@@ -729,6 +729,10 @@ pub(crate) fn wake_as(app: &AppHandle, store: &SettingsStore, host: &PtyHost, ro
     let (Some(folder), Some(program), true) = (room.folder(&settings), program, ready.ready) else {
         return Err(ready.message);
     };
+    // before anything is prepared: a second wake must not move Chat's pin away from the first's session
+    let Some(_turn) = host.begin_wake() else {
+        return Ok(());
+    };
     // the member's own variables first: whatever Castle sets after them wins
     let mut vars = crate::launch::own_variables(&settings);
     vars.extend(env::session_env(settings.cli, &|name| key::load(name), &tools_folder(app), env::NodePlace::First));

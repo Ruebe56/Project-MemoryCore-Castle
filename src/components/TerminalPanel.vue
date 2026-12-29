@@ -334,6 +334,8 @@ async function wake({ greet = false, fresh = false } = {}) {
     term.focus()
     return
   }
+  // a second press while the first is still starting is the same wake
+  if (starting) return
   problem.value = ''
   fitNow()
   // The console asks this screen where its cursor is the moment it starts, before Castle has said

@@ -168,6 +168,8 @@ pub struct PtyHost {
     drawn: Arc<Mutex<Drawn>>,
     /// A knock's word that was typed but not entered, for a question came up in between.
     left: Mutex<Option<(u64, String)>>,
+    /// Held while a session is being made ready, so two wakes at once are one session.
+    waking: Mutex<()>,
 }
 
 /// A session's screen, drawn from its output.
@@ -250,6 +252,15 @@ impl PtyHost {
         } else {
             None
         }
+    }
+
+    /// The turn to wake this host, or None when its session already runs. A second wake waits here
+    /// for the first and then finds it running, before it has prepared anything: preparing moves
+    /// Chat's pin to a new session id, and a wake that then started nothing left Chat waiting for a
+    /// record that never came. Hold it until the start is done.
+    pub fn begin_wake(&self) -> Option<std::sync::MutexGuard<'_, ()>> {
+        let turn = self.waking.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        (!self.is_running()).then_some(turn)
     }
 
     /// Starts the session unless one is already running. Returns false when one was.
@@ -507,6 +518,46 @@ mod tests {
         }
         assert!(seen.contains("castle-console-test-\u{65E5}\u{672C}"), "output was: {seen:?}");
         assert!(host.snapshot().contains("castle-console-test-"));
+    }
+
+    /// Wake pressed twice: both arrive while nothing runs yet. Only one may prepare a session.
+    #[test]
+    fn two_wakes_at_once_prepare_and_start_one_session() {
+        let host = PtyHost::default();
+        let prepared = std::sync::atomic::AtomicUsize::new(0);
+        let together = std::sync::Barrier::new(2);
+        let wake = || {
+            together.wait();
+            let Some(_turn) = host.begin_wake() else { return false };
+            prepared.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            // reading the memory takes a moment: the other wake comes in here
+            std::thread::sleep(Duration::from_millis(300));
+            #[cfg(windows)]
+            let mut command = {
+                let mut c = CommandBuilder::new("cmd.exe");
+                c.args(["/c", "ping -n 30 127.0.0.1 >nul"]);
+                c
+            };
+            #[cfg(not(windows))]
+            let mut command = {
+                let mut c = CommandBuilder::new("/bin/sh");
+                c.args(["-c", "sleep 30"]);
+                c
+            };
+            command.cwd(std::env::temp_dir());
+            host.start(command, 80, 24, |_| {}, |_, _| {}).unwrap()
+        };
+        let started = std::thread::scope(|s| {
+            let both = [s.spawn(wake), s.spawn(wake)];
+            both.map(|w| w.join().unwrap())
+        });
+        let (id, _) = host.started().unwrap();
+        host.kill();
+        assert_eq!(prepared.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(started.iter().filter(|s| **s).count(), 1);
+        assert!(host.begin_wake().is_none(), "a running session is never prepared again");
+        host.finished(id);
+        assert!(host.begin_wake().is_some(), "once it ended the next wake may begin");
     }
 
     #[test]
