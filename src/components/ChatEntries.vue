@@ -15,6 +15,9 @@ const props = defineProps({
   // "asleep", "waiting", "ok" or "unreadable"
   status: { type: String, default: 'asleep' },
   items: { type: Array, default: () => [] },
+  // lines from before these wait, and whether they are being read now
+  earlier: { type: Boolean, default: false },
+  readingEarlier: { type: Boolean, default: false },
   typing: { type: Boolean, default: false },
   // path -> file link, and voice lengths (useChatMedia)
   media: { type: Object, required: true },
@@ -26,7 +29,7 @@ const props = defineProps({
   companion: { type: String, default: 'Your companion' },
   cli: { type: String, default: 'claude' },
 })
-const emit = defineEmits(['show-log', 'send-now', 'open-plan', 'open-picture', 'toggle-voice', 'play-voice', 'choose-designs', 'open-media', 'media-play', 'resend', 'open-dev'])
+const emit = defineEmits(['show-log', 'earlier', 'send-now', 'open-plan', 'open-picture', 'toggle-voice', 'play-voice', 'choose-designs', 'open-media', 'media-play', 'resend', 'open-dev'])
 
 // One film or sound plays at a time: a player that starts pauses the others and the voice line.
 function pauseOthers(except = null) {
@@ -104,15 +107,25 @@ const onScroll = () => {
   stick = nearBottom()
   away.value = !stick
   if (stick) unseen.value = false
+  // a screen before the top, the page before it is asked for
+  else if (props.earlier && !props.readingEarlier && el.scrollTop < el.clientHeight) emit('earlier')
+}
+// Lines put in above leave the ones being read where they are: call it before, and what it gives back after.
+const holdPlace = () => {
+  const el = scroller.value
+  const below = el ? el.scrollHeight - el.scrollTop : 0
+  return () => {
+    if (el && !stick) el.scrollTop = el.scrollHeight - below
+  }
 }
 const follow = () => {
   if (stick) toBottom()
 }
-// a new message, not a picture that loaded or a window that changed size
+// a new message, not a picture that loaded, a window that changed size, or earlier lines put in above
 watch(
-  () => props.items.length,
-  (now, before) => {
-    if (now > before && away.value) unseen.value = true
+  () => [props.items.length, props.items.at(-1)?.id],
+  ([now, newest], [before, newestBefore]) => {
+    if (now > before && newest !== newestBefore && away.value) unseen.value = true
   },
 )
 onMounted(() => {
@@ -137,7 +150,7 @@ onBeforeUnmount(() => {
   following?.disconnect()
 })
 
-defineExpose({ nearBottom, toBottom })
+defineExpose({ nearBottom, toBottom, holdPlace })
 </script>
 
 <template>
@@ -149,6 +162,7 @@ defineExpose({ nearBottom, toBottom })
       <button class="link" @click="emit('show-log')">Use Log</button>
     </p>
 
+    <button v-if="earlier" type="button" class="link earlier" :disabled="readingEarlier" @click="emit('earlier')">{{ readingEarlier ? 'Reading…' : 'Earlier messages' }}</button>
     <template v-for="item in items" :key="item.id">
       <div v-if="item.kind === 'message'" class="row" :class="item.entry.role">
         <div class="bubble" :class="item.dev?.length ? `dev dev-${item.dev[0].state}` : null">
@@ -519,7 +533,8 @@ defineExpose({ nearBottom, toBottom })
   height: 7px;
   border-radius: 50%;
   background: var(--text-dim);
-  animation: typing 1.2s infinite ease-in-out;
+  /* in small steps: every change is drawn by the whole panel, and a smooth one is drawn as often as the screen can */
+  animation: typing 1.2s infinite steps(4, end);
 }
 
 .typing span:nth-child(2) {
@@ -559,6 +574,12 @@ defineExpose({ nearBottom, toBottom })
 button {
   font: inherit;
   cursor: pointer;
+}
+
+.earlier {
+  align-self: center;
+  padding: 6px 12px;
+  font-size: 12px;
 }
 
 .link {

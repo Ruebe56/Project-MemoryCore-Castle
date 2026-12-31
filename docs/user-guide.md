@@ -214,7 +214,7 @@ At the top sit your companion's picture and name. A **green dot** on the picture
 
 ### Chat
 
-Chat shows your conversation as message bubbles, like a messaging app.
+Chat shows your conversation as message bubbles, like a messaging app. It opens with the newest part of your talk. Scroll up, or press **Earlier messages** at the top, and the part before it comes in; nothing of the talk is lost.
 
 When you scroll up, in Chat or in the Log, a round arrow at the bottom right takes you back to the newest line. A dot on it means something new arrived meanwhile.
 

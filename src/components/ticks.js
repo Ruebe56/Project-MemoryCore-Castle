@@ -112,3 +112,26 @@ export function clearNotSent(list, id) {
 export function stillSending(list, id) {
   return list.some((m) => m.id === id && m.local && m.state === 'sending' && !m.notSent)
 }
+
+// ---------- A long talk stays light ----------
+
+// How many lines of talk a chat draws at first, and for each page of earlier ones (PAGE in providers.rs).
+export const PAGE = 150
+// what the chat draws a line for; the rest (a tool's step, a receipt, a marker) only says something about one
+const DRAWN = new Set(['member', 'companion', 'plan', 'picture', 'voice', 'video'])
+
+/** How many lines the chat draws for this list. */
+export const drawnLines = (list) => list.reduce((n, m) => n + DRAWN.has(m.role), 0)
+
+/**
+ * How many pages of the kept talk to ask for, so that at least one more comes than the chat shows now: new lines may
+ * have made it longer than the `pages` it was read with, and a line that stands for two (queued, then read) shorter.
+ */
+export const pagesToAsk = (list, pages) => Math.max(pages, Math.floor(drawnLines(list) / PAGE)) + 1
+
+/** The newest `lines` drawn lines with everything that came after the first of them. */
+export function newestLines(list, lines) {
+  let left = lines
+  for (let i = list.length - 1; i >= 0; i--) if (DRAWN.has(list[i].role) && --left === 0) return list.slice(i)
+  return list
+}

@@ -79,7 +79,7 @@ async function send(text) {
     list.value?.toBottom()
     try {
       // HOME's own lines are not even read unless the member ticked them
-      const recent = props.state.choice.told.recent ? recentLines(await chatHistory()) : []
+      const recent = props.state.choice.told.recent ? recentLines((await chatHistory()).entries) : []
       const lines = await brainSay(text, recent, localTime(at), at.getTime())
       emit('replied')
       keep([...talk.value, ...lines])

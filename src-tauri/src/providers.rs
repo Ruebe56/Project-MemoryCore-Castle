@@ -7,9 +7,11 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::HashSet,
+    io::Write,
     path::{Path, PathBuf},
-    sync::Mutex,
-    time::{Duration, Instant},
+    sync::{Arc, Mutex, PoisonError},
+    time::{Duration, Instant, SystemTime},
 };
 use tauri::{AppHandle, Emitter, Manager, State};
 
@@ -25,7 +27,7 @@ pub struct Switch {
     at_once: bool,
 }
 
-#[derive(Default, Serialize, Deserialize)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 struct Journal {
     version: u32,
     entries: Vec<ChatEntry>,
@@ -40,6 +42,44 @@ pub fn is_clear_word(text: &str) -> bool {
     matches!(text.trim().to_lowercase().as_str(), "/clear" | "/new")
 }
 static HISTORY_WRITE: Mutex<()> = Mutex::new(());
+
+/// A file's time and length.
+type Stamp = (SystemTime, u64);
+
+/// A journal as last read or written, with its file's stamp then.
+struct Held {
+    file: PathBuf,
+    stamp: Option<Stamp>,
+    journal: Arc<Journal>,
+}
+
+/// The journals in use. A talk of some weeks is 10 MB and more, and it was read and unpacked again for every
+/// question about it: each picture in Chat asks whether it may be shown. One whose file changed meanwhile is
+/// read again.
+static HELD: Mutex<Vec<Held>> = Mutex::new(Vec::new());
+/// One for each room, and a few for a memory folder that was changed.
+const HELD_AT_MOST: usize = 8;
+
+fn stamp_of(file: &Path) -> Option<Stamp> {
+    let about = std::fs::metadata(file).ok()?;
+    Some((about.modified().ok()?, about.len()))
+}
+
+fn hold(file: PathBuf, stamp: Option<Stamp>, journal: Arc<Journal>) {
+    let mut held = HELD.lock().unwrap_or_else(PoisonError::into_inner);
+    held.retain(|h| h.file != file);
+    if held.len() >= HELD_AT_MOST {
+        held.remove(0);
+    }
+    held.push(Held { file, stamp, journal });
+}
+
+fn let_go(file: &Path) {
+    HELD.lock().unwrap_or_else(PoisonError::into_inner).retain(|h| h.file != file);
+}
+
+/// How many lines of talk Chat shows at first, and for each page of earlier ones the member asks for (PAGE in ticks.js).
+const PAGE: usize = 150;
 
 fn journal_file(store: &SettingsStore, room: Room) -> PathBuf {
     use sha2::{Digest, Sha256};
@@ -64,51 +104,89 @@ fn journal_file(store: &SettingsStore, room: Room) -> PathBuf {
         })
 }
 
-/// The talk Chat shows: everything since the last clear.
-pub fn history(store: &SettingsStore, room: Room) -> Vec<ChatEntry> {
+/// The newest `pages` pages of the talk Chat shows (everything since the last clear), and whether earlier lines
+/// wait. A talk goes on for weeks: drawn whole, thousands of messages held every start up for seconds.
+pub fn history(store: &SettingsStore, room: Room, pages: usize) -> (Vec<ChatEntry>, bool) {
     let journal = read_journal(store, room).unwrap_or_default();
-    let mut entries = shown(journal);
-    // the clear itself is not a bubble of the new talk
-    entries.retain(|e| !castle_wrote(e) && !(e.role == "member" && is_clear_word(&e.text)));
-    entries
+    let talk = shown(&journal);
+    let from = newest_from(talk, pages.max(1).saturating_mul(PAGE));
+    let entries = talk[from..].iter().filter(|e| belongs(e)).cloned().collect();
+    (entries, talk[..from].iter().any(drawn))
 }
 
-/// Every kept entry, from before a clear too (a picture from earlier talk may still be opened).
-pub fn history_all(store: &SettingsStore, room: Room) -> Vec<ChatEntry> {
-    let mut entries = read_history(store, room).unwrap_or_default();
-    entries.retain(|e| !castle_wrote(e));
-    entries
+/// Asks something of every kept entry, from before a clear too (a picture from earlier talk may still be opened).
+pub fn with_kept<R>(store: &SettingsStore, room: Room, ask: impl FnOnce(&[ChatEntry]) -> R) -> R {
+    ask(&read_journal(store, room).unwrap_or_default().entries)
 }
 
 /// Pure: the entries from where Chat's shown talk begins.
-fn shown(journal: Journal) -> Vec<ChatEntry> {
-    let from = journal.shown_from.min(journal.entries.len());
-    journal.entries.into_iter().skip(from).collect()
+fn shown(journal: &Journal) -> &[ChatEntry] {
+    &journal.entries[journal.shown_from.min(journal.entries.len())..]
+}
+
+/// Whether an entry is part of the talk: not a line Castle typed itself, and not the clear, which is no bubble of
+/// the new talk. Pure.
+fn belongs(e: &ChatEntry) -> bool {
+    !castle_wrote(e) && !(e.role == "member" && is_clear_word(&e.text))
+}
+
+/// Whether Chat draws a line for an entry. The others (a tool's step, a receipt, a marker) only say something about
+/// one. Pure.
+fn drawn(e: &ChatEntry) -> bool {
+    matches!(e.role.as_str(), "member" | "companion" | "plan" | "picture" | "voice" | "video") && belongs(e)
+}
+
+/// Where the newest `lines` drawn lines begin; 0 when there are no more than that. Pure.
+fn newest_from(talk: &[ChatEntry], lines: usize) -> usize {
+    talk.iter().enumerate().rev().filter(|(_, e)| drawn(e)).nth(lines.saturating_sub(1)).map_or(0, |(at, _)| at)
 }
 
 /// A clear was sent from Chat: the shown talk begins after everything kept so far.
 pub fn start_shown_from_now(store: &SettingsStore, room: Room) -> Result<(), String> {
     let _write = HISTORY_WRITE.lock().unwrap();
-    let mut journal = read_journal(store, room)?;
+    let mut journal = to_change(store, room)?;
     journal.version = 1;
     journal.shown_from = journal.entries.len();
-    write_journal(store, room, &journal)
+    write_journal(store, room, journal)
 }
 
-fn read_journal(store: &SettingsStore, room: Room) -> Result<Journal, String> {
-    match std::fs::read(journal_file(store, room)) {
-        Ok(bytes) => serde_json::from_slice::<Journal>(&bytes).map_err(|_| "Conversation history is damaged; it has been preserved for recovery.".into()),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Journal::default()),
-        Err(_) => Err("Conversation history could not be read.".into()),
+fn read_journal(store: &SettingsStore, room: Room) -> Result<Arc<Journal>, String> {
+    let file = journal_file(store, room);
+    // asked before the reading: with a write in between the stamp is the older one, and the next look reads again
+    let stamp = stamp_of(&file);
+    if stamp.is_some() {
+        let held = HELD.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(h) = held.iter().find(|h| h.file == file && h.stamp == stamp) {
+            return Ok(h.journal.clone());
+        }
     }
+    let journal = match std::fs::read(&file) {
+        Ok(bytes) => Arc::new(serde_json::from_slice::<Journal>(&bytes).map_err(|_| "Conversation history is damaged; it has been preserved for recovery.")?),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Arc::default()),
+        Err(_) => return Err("Conversation history could not be read.".into()),
+    };
+    hold(file, stamp, journal.clone());
+    Ok(journal)
 }
 
-fn write_journal(store: &SettingsStore, room: Room, journal: &Journal) -> Result<(), String> {
+/// The journal to change and write back, let go first so it is changed in place and not copied. Only under HISTORY_WRITE.
+fn to_change(store: &SettingsStore, room: Room) -> Result<Journal, String> {
+    let journal = read_journal(store, room)?;
+    let_go(&journal_file(store, room));
+    Ok(Arc::try_unwrap(journal).unwrap_or_else(|shared| (*shared).clone()))
+}
+
+fn write_journal(store: &SettingsStore, room: Room, journal: Journal) -> Result<(), String> {
     let file = journal_file(store, room);
     std::fs::create_dir_all(file.parent().unwrap()).map_err(|_| "Conversation folder could not be created.")?;
     let pending = file.with_extension("pending");
-    std::fs::write(&pending, serde_json::to_vec(journal).map_err(|_| "Conversation could not be encoded.")?).map_err(|_| "Conversation could not be saved.")?;
-    std::fs::rename(pending, file).map_err(|_| "Conversation could not be published.".into())
+    let bytes = serde_json::to_vec(&journal).map_err(|_| "Conversation could not be encoded.")?;
+    // on the disk before it takes the old one's place: a power cut in between would leave an empty talk
+    std::fs::File::create(&pending).and_then(|mut out| out.write_all(&bytes).and_then(|()| out.sync_data())).map_err(|_| "Conversation could not be saved.")?;
+    std::fs::rename(pending, &file).map_err(|_| "Conversation could not be published.")?;
+    let stamp = stamp_of(&file);
+    hold(file, stamp, Arc::new(journal));
+    Ok(())
 }
 
 /// A line Castle typed into the session itself (the wake greeting, a provider handoff), not the
@@ -118,14 +196,15 @@ pub(crate) fn castle_wrote(entry: &ChatEntry) -> bool {
     entry.role == "member" && (text.starts_with(crate::session::WAKE_PROMPT) || text.starts_with(HANDOFF_PROMPT) || text.starts_with(crate::phone_fresh::NOTICE_START))
 }
 
-fn read_history(store: &SettingsStore, room: Room) -> Result<Vec<ChatEntry>, String> {
-    read_journal(store, room).map(|j| j.entries)
-}
-
 /// The id a line has in its own record, out of `<program>-<generation>-<id>`; None for another program's line. Pure.
 fn own_id(id: &str, provider: Cli) -> Option<&str> {
     let (generation, own) = id.strip_prefix(provider.command())?.strip_prefix('-')?.split_once('-')?;
     (!generation.is_empty() && generation.bytes().all(|b| b.is_ascii_digit())).then_some(own)
+}
+
+/// What makes a line the same line, whichever session read it: its own id, who said it, the words and the file. Pure.
+fn same_line(e: &ChatEntry, provider: Cli) -> Option<(&str, &str, &str, Option<&str>)> {
+    Some((own_id(&e.id, provider)?, &e.role, &e.text, e.path.as_deref()))
 }
 
 pub fn remember(
@@ -139,20 +218,25 @@ pub fn remember(
         return Ok(());
     }
     let _write = HISTORY_WRITE.lock().unwrap();
-    // the whole journal, so where Chat's shown talk begins is carried over, never reset by a write
-    let mut journal = read_journal(store, room)?;
-    journal.version = 1;
+    let journal = read_journal(store, room)?;
+    for entry in entries.iter_mut() {
+        entry.id = format!("{}-{generation}-{}", provider.command(), entry.id);
+    }
     // a talk picked up again is read from its first line under a new generation: a line kept already is the same line.
     // Files are counted afresh in every session, so two of one name are told apart by where they are.
-    let own = |e: &ChatEntry| Some((own_id(&e.id, provider)?.to_string(), e.role.clone(), e.text.clone(), e.path.clone()));
-    let mut kept: std::collections::HashSet<_> = journal.entries.iter().filter_map(own).collect();
-    for entry in entries {
-        entry.id = format!("{}-{generation}-{}", provider.command(), entry.id);
-        if own(entry).is_some_and(|line| kept.insert(line)) {
-            journal.entries.push(entry.clone());
-        }
+    let new: Vec<ChatEntry> = {
+        let mut kept: HashSet<_> = journal.entries.iter().filter_map(|e| same_line(e, provider)).collect();
+        entries.iter().filter(|e| same_line(e, provider).is_some_and(|line| kept.insert(line))).cloned().collect()
+    };
+    if new.is_empty() {
+        return Ok(());
     }
-    write_journal(store, room, &journal)
+    drop(journal);
+    // the whole journal, so where Chat's shown talk begins is carried over, never reset by a write
+    let mut journal = to_change(store, room)?;
+    journal.version = 1;
+    journal.entries.extend(new);
+    write_journal(store, room, journal)
 }
 
 /// What Castle types into a freshly switched session. It lands in the conversation record like
@@ -1291,7 +1375,7 @@ pub(crate) fn keep_and_hand_off(store: &SettingsStore, host: &crate::pty::PtyHos
             remember(store, Room::Main, cli, generation, &mut entries)?;
         }
     }
-    let context = handoff(&read_history(store, Room::Main)?, Path::new(memory));
+    let context = handoff(&read_journal(store, Room::Main)?.entries, Path::new(memory));
     std::fs::write(file, &context).map_err(|_| "The conversation handoff could not be saved.".to_string())
 }
 
@@ -1496,6 +1580,62 @@ mod tests {
             state: None,
         }
     }
+    fn talk_of(store: &SettingsStore, room: Room) -> Vec<ChatEntry> {
+        history(store, room, 1).0
+    }
+    #[test]
+    fn chat_opens_with_the_newest_page_and_earlier_ones_come_when_asked() {
+        let root = temp("pages");
+        let store = SettingsStore::open(&root);
+        store.update_unsaved(|s| s.memory_folder = Some("memory-pages".into()));
+        let total = PAGE * 2 + 10;
+        // a tool's step after every line: steps are no lines of talk, and come along with the lines around them
+        let mut all: Vec<_> = (0..total)
+            .flat_map(|n| {
+                let (mut line, mut step) = (entry(&format!("line-{n}")), entry(&format!("step-{n}")));
+                line.text = format!("line {n}");
+                (step.role, step.text) = ("work".into(), "reads a file".into());
+                [line, step]
+            })
+            .collect();
+        remember(&store, Room::Main, Cli::Claude, 1, &mut all).unwrap();
+        for (pages, lines, first, more) in [(0, PAGE, total - PAGE, true), (1, PAGE, total - PAGE, true), (2, PAGE * 2, total - PAGE * 2, true), (3, total, 0, false), (usize::MAX, total, 0, false)] {
+            let (entries, earlier) = history(&store, Room::Main, pages);
+            assert_eq!(entries.iter().filter(|e| e.role == "member").count(), lines, "{pages} pages");
+            assert_eq!((entries[0].text.as_str(), earlier), (format!("line {first}").as_str(), more), "{pages} pages");
+            assert_eq!(entries.last().unwrap().role, "work", "the newest step says the companion is at work");
+        }
+        // what waits before a clear is not offered
+        start_shown_from_now(&store, Room::Main).unwrap();
+        assert_eq!(history(&store, Room::Main, 1), (vec![], false));
+        let _ = std::fs::remove_dir_all(root);
+    }
+    #[test]
+    fn a_journal_is_unpacked_once_and_again_only_when_its_file_changed() {
+        let root = temp("held");
+        let store = SettingsStore::open(&root);
+        store.update_unsaved(|s| s.memory_folder = Some("memory-held".into()));
+        let file = journal_file(&store, Room::Main);
+        let on_disk = || serde_json::from_slice::<Journal>(&std::fs::read(&file).unwrap()).unwrap();
+        remember(&store, Room::Main, Cli::Claude, 1, &mut [entry("one")]).unwrap();
+        let first = read_journal(&store, Room::Main).unwrap();
+        assert!(Arc::ptr_eq(&first, &read_journal(&store, Room::Main).unwrap()), "held, not read again");
+        // nothing new: the file is left as it is
+        let stamp = stamp_of(&file);
+        remember(&store, Room::Main, Cli::Claude, 2, &mut [entry("one")]).unwrap();
+        assert_eq!(stamp_of(&file), stamp);
+        // a new line is on the disk and in the held one, also while somebody still reads the old one
+        remember(&store, Room::Main, Cli::Claude, 2, &mut [entry("two")]).unwrap();
+        assert_eq!((first.entries.len(), read_journal(&store, Room::Main).unwrap().entries.len(), on_disk().entries.len()), (1, 2, 2));
+        assert_eq!(read_journal(&store, Room::Main).unwrap().entries, on_disk().entries);
+        // a file somebody else put in its place (a backup brought back) is read
+        std::fs::write(&file, r#"{"version":1,"entries":[]}"#).unwrap();
+        assert!(read_journal(&store, Room::Main).unwrap().entries.is_empty());
+        std::fs::write(&file, "broken").unwrap();
+        assert!(read_journal(&store, Room::Main).is_err() && remember(&store, Room::Main, Cli::Claude, 2, &mut [entry("three")]).is_err());
+        assert_eq!(std::fs::read(&file).unwrap(), b"broken", "a damaged one is never written over");
+        let _ = std::fs::remove_dir_all(root);
+    }
     #[test]
     fn a_clear_starts_chats_talk_after_it_and_keeps_everything_before() {
         for word in ["/clear", "/new", " /CLEAR ", "/New\n"] {
@@ -1513,15 +1653,15 @@ mod tests {
         clear.text = "/clear".into();
         remember(&store, Room::Main, Cli::Codex, 1, &mut [clear, entry("d"), entry("e")]).unwrap();
         // Chat shows the talk after the clear, never the clear itself; the next write kept the mark
-        assert_eq!(history(&store, Room::Main).iter().map(|e| e.id.as_str()).collect::<Vec<_>>(), vec!["codex-1-d", "codex-1-e"]);
+        assert_eq!(talk_of(&store, Room::Main).iter().map(|e| e.id.as_str()).collect::<Vec<_>>(), vec!["codex-1-d", "codex-1-e"]);
         // the handoff and the media check still have everything
-        assert_eq!(read_history(&store, Room::Main).unwrap().len(), 6);
-        assert_eq!(history_all(&store, Room::Main).len(), 6);
+        assert_eq!(read_journal(&store, Room::Main).unwrap().entries.len(), 6);
+        assert_eq!(with_kept(&store, Room::Main, <[ChatEntry]>::len), 6);
         // a journal written before the mark existed shows everything
         let old: Journal = serde_json::from_str(r#"{"version":1,"entries":[]}"#).unwrap();
         assert_eq!(old.shown_from, 0);
         // a mark past the end (a hand-trimmed file) shows nothing rather than failing
-        assert!(shown(Journal { version: 1, entries: vec![entry("x")], shown_from: 9 }).is_empty());
+        assert!(shown(&Journal { version: 1, entries: vec![entry("x")], shown_from: 9 }).is_empty());
         let _ = std::fs::remove_dir_all(root);
     }
 
@@ -1537,14 +1677,14 @@ mod tests {
         remember(&store, Room::Main, Cli::Claude, 7, &mut [entry("one")]).unwrap();
         let reopened = SettingsStore::open(&root);
         reopened.update_unsaved(|s| s.memory_folder = Some("memory-a".into()));
-        assert_eq!(history(&reopened, Room::Main).len(), 2);
+        assert_eq!(talk_of(&reopened, Room::Main).len(), 2);
         assert_eq!(
-            history(&reopened, Room::Main)[0].pictures,
+            talk_of(&reopened, Room::Main)[0].pictures,
             vec!["reference.png"]
         );
-        assert!(history(&store, Room::Story).is_empty());
+        assert!(talk_of(&store, Room::Story).is_empty());
         store.update_unsaved(|s| s.memory_folder = Some("memory-b".into()));
-        assert!(history(&store, Room::Main).is_empty());
+        assert!(talk_of(&store, Room::Main).is_empty());
         let _ = std::fs::remove_dir_all(root);
     }
     #[test]
@@ -1561,7 +1701,7 @@ mod tests {
         remember(&store, Room::Main, Cli::Claude, 2, &mut [picture("tuesday")]).unwrap();
         // the first talk picked up again: its picture is the one kept already
         remember(&store, Room::Main, Cli::Claude, 3, &mut [picture("monday")]).unwrap();
-        let paths: Vec<_> = history(&store, Room::Main).into_iter().filter_map(|e| e.path).collect();
+        let paths: Vec<_> = talk_of(&store, Room::Main).into_iter().filter_map(|e| e.path).collect();
         assert_eq!(paths, ["monday/scene.png", "tuesday/scene.png"]);
         let _ = std::fs::remove_dir_all(root);
     }

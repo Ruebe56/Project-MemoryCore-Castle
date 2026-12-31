@@ -125,12 +125,14 @@ export const onProviderChanged = (handler) => listen('provider-changed', handler
 // A DEV tab's Chat starts empty and asks the core to read its record again from the beginning: the
 // core keeps one reading place per tab, and a Chat drawn again (its room moved window, or a reload)
 // would otherwise get only what came after the Chat it replaces had read.
-export const chatHistory = (room) => {
+// -> { entries, earlier }: the newest `pages` pages of the kept talk, and whether lines from before them wait.
+export const chatHistory = (room, pages = 1) => {
   const onNode = nodeRoomOf(room)
-  if (onNode) return invoke('command_chat_rewind', onNode).then(() => [])
+  const none = () => ({ entries: [], earlier: false })
+  if (onNode) return invoke('command_chat_rewind', onNode).then(none)
   const slot = devSlotOf(room)
-  if (slot === null) return invoke('chat_history', { room })
-  return invoke('dev_chat_rewind', { slot }).then(() => [])
+  if (slot === null) return invoke('chat_history', { room, pages })
+  return invoke('dev_chat_rewind', { slot }).then(none)
 }
 export const sendMessage = (text, room) => {
   const onNode = nodeRoomOf(room)
@@ -250,7 +252,10 @@ export const photoSaveBack = (path, image) => invoke('photo_save_back', { path, 
 // True once, when Windows started Castle and the start-session switch is on.
 export const takeAutoWake = () => invoke('take_auto_wake')
 
-// Chat: new entries from the session's own record. -> { entries: [{ id, role, text, at, path, pictures, state }], reset, status }
+// Whether Castle keeps this Chat's talk, so lines that leave the page can be asked for again (a DEV tab's and a node's
+// are only in their own records).
+export const chatIsKept = (room) => !nodeRoomOf(room) && devSlotOf(room) === null
+// Chat: new entries from the session's own record. -> { entries: [{ id, role, text, at, path, pictures, state }], reset, earlier, status }
 // A DEV tab's chat is read only while that tab shows (devChatShown); a hidden one answers nothing yet.
 export const chatPoll = (room) => {
   const onNode = nodeRoomOf(room)

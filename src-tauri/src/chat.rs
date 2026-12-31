@@ -50,6 +50,8 @@ pub struct ChatPoll {
     entries: Vec<ChatEntry>,
     /// True when Chat started reading a new record: the screen clears and shows these.
     reset: bool,
+    /// With a reset: lines from before these are kept, and wait to be asked for (chat_history).
+    earlier: bool,
     /// "asleep", "waiting" (no record yet), "ok" or "unreadable"
     status: &'static str,
 }
@@ -107,7 +109,7 @@ fn started_by_castle(cli: Cli, record: &Path, enters: &[SystemTime]) -> bool {
 /// A DEV tab's Chat: the newest record of that project's session, followed like the main room's
 /// (a fresh record after /clear is picked up), without the main room's journal.
 pub fn follow_folder(chat: &ChatState, host: &crate::pty::PtyHost, cli: Cli, folder: &Path) -> ChatPoll {
-    let empty = |status| ChatPoll { entries: Vec::new(), reset: false, status };
+    let empty = |status| ChatPoll { entries: Vec::new(), reset: false, earlier: false, status };
     let Some((session, started)) = host.started() else {
         return empty("asleep");
     };
@@ -129,9 +131,9 @@ pub fn follow_folder(chat: &ChatState, host: &crate::pty::PtyHost, cli: Cli, fol
             if reset && entries.len() > transcript::FIRST_READ_LIMIT {
                 entries = entries.split_off(entries.len() - transcript::FIRST_READ_LIMIT);
             }
-            ChatPoll { entries, reset, status: "ok" }
+            ChatPoll { entries, reset, earlier: false, status: "ok" }
         }
-        Err(_) => ChatPoll { entries: Vec::new(), reset, status: "unreadable" },
+        Err(_) => ChatPoll { entries: Vec::new(), reset, earlier: false, status: "unreadable" },
     }
 }
 
@@ -161,7 +163,7 @@ pub fn chat_poll(
         Room::Music => &music.0,
     };
     let chat = pick(room, &main_chat, &story_chat, &smith_chat, &scribe_chat, &music_chat);
-    let empty = |status| ChatPoll { entries: Vec::new(), reset: false, status };
+    let empty = |status| ChatPoll { entries: Vec::new(), reset: false, earlier: false, status };
     let Some((session, started)) = host.started() else {
         return empty("asleep");
     };
@@ -203,19 +205,29 @@ pub fn chat_poll(
             if let Err(error) = crate::providers::remember(&store, room, settings.cli, session, &mut entries) {
                 eprintln!("MemoryCore Castle: {error}");
             }
-            if reset && entries.len() > transcript::FIRST_READ_LIMIT {
-                entries = entries.split_off(entries.len() - transcript::FIRST_READ_LIMIT);
+            let mut earlier = false;
+            if reset {
+                (entries, earlier) = crate::providers::history(&store, room, 1);
             }
-            if reset { entries = crate::providers::history(&store, room); }
-            ChatPoll { entries, reset, status: "ok" }
+            ChatPoll { entries, reset, earlier, status: "ok" }
         }
-        Err(_) => ChatPoll { entries: Vec::new(), reset, status: "unreadable" },
+        Err(_) => ChatPoll { entries: Vec::new(), reset, earlier: false, status: "unreadable" },
     }
 }
 
+/// The kept talk a Chat shows, and whether lines from before these wait.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KeptTalk {
+    entries: Vec<ChatEntry>,
+    earlier: bool,
+}
+
+/// The newest `pages` pages of the kept talk; one when it is not said.
 #[tauri::command]
-pub fn chat_history(room: Option<String>, store: State<SettingsStore>) -> Vec<ChatEntry> {
-    crate::providers::history(&store, Room::named(room.as_deref()))
+pub fn chat_history(room: Option<String>, pages: Option<usize>, store: State<SettingsStore>) -> KeptTalk {
+    let (entries, earlier) = crate::providers::history(&store, Room::named(room.as_deref()), pages.unwrap_or(1));
+    KeptTalk { entries, earlier }
 }
 
 /// The plan Claude Code is asking about, read from its plan file when the record has not carried
@@ -231,7 +243,8 @@ pub async fn chat_plan_file(path: String) -> Result<String, String> {
 /// session, the member dropped or pasted it this run, or a kept entry names it (a picture, voice or
 /// film, or a member's message's pictures). One rule for the data URL and the stream alike. Pure.
 pub(crate) fn main_allows(shown: bool, member: &HashSet<String>, history: &[ChatEntry], path: &str) -> bool {
-    shown || member.contains(path) || history.iter().any(|e| e.path.as_deref() == Some(path) || e.pictures.iter().any(|p| p == path))
+    let names = |e: &ChatEntry| e.path.as_deref() == Some(path) || e.pictures.iter().any(|p| p == path);
+    shown || member.contains(path) || history.iter().any(|e| names(e) && !crate::providers::castle_wrote(e))
 }
 
 /// A picture or voice file Chat already showed (the companion's this session, or one the member
@@ -250,8 +263,8 @@ pub fn chat_media(
     store: State<SettingsStore>,
 ) -> Result<String, String> {
     let chat = pick(Room::named(room.as_deref()), &main_chat, &story_chat, &smith_chat, &scribe_chat, &music_chat);
-    let history = crate::providers::history_all(&store, Room::named(room.as_deref()));
-    if !main_allows(chat.was_shown(&path), &member.0.lock().unwrap(), &history, &path) {
+    let allowed = crate::providers::with_kept(&store, Room::named(room.as_deref()), |kept| main_allows(chat.was_shown(&path), &member.0.lock().unwrap(), kept, &path));
+    if !allowed {
         return Err("That file is not one Chat has shown this session.".into());
     }
     files::data_url(Path::new(&path))
@@ -294,8 +307,8 @@ pub fn chat_media_stream(
     app: tauri::AppHandle,
 ) -> Result<(), String> {
     let chat = pick(Room::named(room.as_deref()), &main_chat, &story_chat, &smith_chat, &scribe_chat, &music_chat);
-    let history = crate::providers::history_all(&store, Room::named(room.as_deref()));
-    if !main_allows(chat.was_shown(&path), &member.0.lock().unwrap(), &history, &path) {
+    let allowed = crate::providers::with_kept(&store, Room::named(room.as_deref()), |kept| main_allows(chat.was_shown(&path), &member.0.lock().unwrap(), kept, &path));
+    if !allowed {
         return Err("That file is not one Chat has shown this session.".into());
     }
     allow_stream(&app, &path)

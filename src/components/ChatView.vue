@@ -1,7 +1,7 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, provide, ref, watch } from 'vue'
-import { chatHistory, chatMediaOpen, devState, chatPlanFile, chatPoll, chatPromptHolds, claudeVoice, getSettings, onMessageNotSent, onPhoneReaction, phoneReactions, queuedMessageAction, queuedMessages, sendMessage } from '../api/castle.js'
-import { clearNotSent, clearsChat, localSend, markNotSent, mergeEntries, resetEntries, stillSending } from './ticks.js'
+import { chatHistory, chatIsKept, chatMediaOpen, devState, chatPlanFile, chatPoll, chatPromptHolds, claudeVoice, getSettings, onMessageNotSent, onPhoneReaction, phoneReactions, queuedMessageAction, queuedMessages, sendMessage } from '../api/castle.js'
+import { PAGE, clearNotSent, clearsChat, drawnLines, localSend, markNotSent, mergeEntries, newestLines, pagesToAsk, resetEntries, stillSending } from './ticks.js'
 import { isMicShortcut, micOffer, voiceMic } from './voicehold.js'
 import { isMac } from '../platform.js'
 import { isOwnAnswer, newestForm, readChoices, tellOf, withRecord } from './choices.js'
@@ -84,11 +84,56 @@ async function queueAction(id, retry) {
 // The first read of the history; a poll waits for it. A DEV tab's history rewinds its record, so the
 // poll after it brings the whole talk, and a history answer landing after that poll would empty Chat.
 let historyRead
+// Chat opens with the newest page of the kept talk; earlier ones come when the member scrolls up to them.
+let pages = 1
+const earlier = ref(false) // lines from before the ones shown wait
+const readingEarlier = ref(false)
+// what the chat shows of a talk read from its beginning, or from a page further back
+function take(talk) {
+  entries.value = resetEntries(entries.value, talk.entries)
+  earlier.value = !!talk.earlier
+  showMedia(talk.entries)
+}
+function showMedia(list) {
+  list.filter((e) => e.path).forEach(loadMedia)
+  list.filter((e) => e.pictures?.length).forEach((e) => e.pictures.forEach(loadPath))
+}
 onMounted(() => {
   historyRead = chatHistory(props.room)
-    .then((history) => (entries.value = resetEntries(entries.value, history)))
+    .then(take)
     .catch(() => {}) // The first poll fills it.
 })
+
+// One page more. The pages shown are read again with it, so ticks and queued words come out right.
+async function showEarlier() {
+  if (!earlier.value || readingEarlier.value) return
+  readingEarlier.value = true
+  try {
+    // the lines of a poll on its way are kept already: put in after this read they would stand twice
+    while (asking) await new Promise((resolve) => setTimeout(resolve, 30))
+    const wanted = pagesToAsk(entries.value, pages)
+    const talk = chatHistory(props.room, wanted)
+    historyRead = talk.catch(() => {})
+    const older = await talk
+    pages = wanted
+    const backInPlace = conversation.value?.holdPlace()
+    take(older)
+    await nextTick()
+    backInPlace?.()
+  } catch {
+    // the lines shown stay, and the button too
+  } finally {
+    readingEarlier.value = false
+  }
+}
+
+// A day of talk stays light: once it is long, the lines far above leave the page and wait with the earlier ones.
+function lighten() {
+  if (!chatIsKept(props.room) || viewerStart.value !== null || drawnLines(entries.value) <= 3 * PAGE) return
+  entries.value = newestLines(entries.value, PAGE)
+  earlier.value = true
+  pages = 1
+}
 
 // ---------- The card: a choice asked in the Log ----------
 
@@ -392,6 +437,7 @@ function openPicture(path) {
 // ---------- Reading the record ----------
 
 let lastPollAt = 0
+let asking = 0 // polls whose answer is on its way
 
 async function poll() {
   if (!props.room) {
@@ -407,15 +453,21 @@ async function poll() {
   const live = Date.now() - lastPollAt < POLL_MS * 3.5
   lastPollAt = Date.now()
   let answer
-  await historyRead
+  let read
+  do {
+    read = historyRead
+    await historyRead
+  } while (read !== historyRead) // a page of earlier lines was asked for meanwhile
+  asking += 1
   try {
     answer = await chatPoll(props.room)
   } catch {
     return
+  } finally {
+    asking -= 1
   }
   status.value = answer.status
-  answer.entries.filter((e) => e.path).forEach(loadMedia)
-  answer.entries.filter((e) => e.pictures?.length).forEach((e) => e.pictures.forEach(loadPath))
+  if (!answer.reset) showMedia(answer.entries)
   // the STORY stage reads the story's replies too (its fallback when no beat card is written)
   if (props.room === 'story' && !answer.reset) {
     answer.entries.filter((e) => e.role === 'companion' && e.text).forEach((e) => window.dispatchEvent(new CustomEvent('castle-story-reply', { detail: e.text })))
@@ -425,11 +477,13 @@ async function poll() {
     newVoices(entries.value, answer.entries).forEach(arrive)
   }
   if (answer.reset) {
-    entries.value = resetEntries(entries.value, answer.entries)
+    pages = 1
+    take(answer)
   } else if (answer.entries.length) {
     const follow = conversation.value?.nearBottom() ?? true
     entries.value = mergeEntries(entries.value, answer.entries)
     if (!follow) return
+    lighten()
   } else {
     return
   }
@@ -707,6 +761,8 @@ defineExpose({ poll, addPaths, addText })
       ref="conversation"
       :status="status"
       :items="items"
+      :earlier="earlier"
+      :reading-earlier="readingEarlier"
       :typing="typing"
       :media="media"
       :durations="durations"
@@ -715,6 +771,7 @@ defineExpose({ poll, addPaths, addText })
       :companion="companion"
       :cli="cli"
       @show-log="emit('show-log')"
+      @earlier="showEarlier"
       @send-now="sendNow"
       @resend="resend"
       @open-plan="planOpen = $event"
