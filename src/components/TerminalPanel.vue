@@ -14,6 +14,7 @@ import { dropGoes } from './brain/dropGoes.js'
 import { useBrain } from './brain/useBrain.js'
 import { lastRows } from './screenrows.js'
 import { logScroll } from './logscroll.js'
+import { measureLetters } from './logwidth.js'
 import { isTerminalReply } from './terminalreply.js'
 import { openLink } from './links.js'
 import { isMac, modKey } from '../platform.js'
@@ -270,8 +271,17 @@ function show(state) {
 
 const noticeLine = () => (noticeKey(notice.value) === closedNotice.value ? '' : noticeWords(notice.value, props.companion))
 
+let measuredHidden = false // the Log was out of sight when its letters were last measured
 function fitNow() {
-  if (!fit || !surface.value || surface.value.clientWidth === 0) return
+  if (!fit || !surface.value) return
+  if (surface.value.clientWidth === 0) {
+    measuredHidden = true
+    return
+  }
+  if (measuredHidden) {
+    measuredHidden = false
+    measureLetters(term)
+  }
   fit.fit()
   if (running.value) session.resize(term.cols, term.rows).catch(() => {})
 }
