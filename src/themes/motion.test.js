@@ -1,28 +1,29 @@
 import { describe, expect, it } from 'vitest'
 import {
+  along,
   bandSpan,
   brightestPoints,
+  drawnBox,
   foamSpecks,
-  newPatch,
-  patchAlpha,
-  shoreSwing,
-  stepPatches,
-  twinkleStars,
-  twinkleState,
-  along,
   inside,
+  newPatch,
   newRipple,
   newStreak,
+  patchAlpha,
   pointOnWater,
   readMotion,
   rippleState,
   seeded,
+  shoreSwing,
+  stepPatches,
   stepRipples,
   stepStreaks,
   stepSurf,
   surfBrightness,
   surfParticles,
   toScreen,
+  twinkleStars,
+  twinkleState,
 } from './motion.js'
 
 const river = readMotion({ kind: 'river', water: [[0.4, 0.2], [0.6, 0.2], [0.9, 1], [0.1, 1]], flow: [0, 2], ripples: [[0.5, 0.6]] })
@@ -150,5 +151,79 @@ describe('a theme\'s living water', () => {
         expect(v).toBeLessThanOrEqual(1)
       }
     }
+  })
+})
+
+describe('the part of the window a river draws on', () => {
+  const layer = { width: 1440, height: 762 }
+  // the wallpaper's cover box may be wider or taller than the window
+  const covers = [{ x: 0, y: -24, width: 1440, height: 810 }, { x: -160, y: 0, width: 1760, height: 990 }, { x: 0, y: -60, width: 900, height: 1600 }]
+  const river = (more = {}) => readMotion({ kind: 'river', color: '#e6d4ff', count: 90, flow: [0.02, 1], water: [[0.75, 0.3], [0.65, 0.54], [0.5, 0.54], [0.41, 0.3], [0.5, 0.07], [0.65, 0.07]], ripples: [[0.5, 0.42], [0.8, 0.6]], ...more })
+
+  // [the layer, the picture's place, what differs in the theme]: the last is a tall window with fast water low in the
+  // picture, where the streaks are longest
+  const rains = [
+    ...covers.map((rect) => [layer, rect, {}]),
+    [{ width: 900, height: 1600 }, { x: 0, y: 0, width: 900, height: 1600 }, { water: [[0.3, 0.4], [0.7, 0.4], [0.7, 0.95], [0.3, 0.95]], ripples: [] }],
+  ]
+
+  it('holds every streak, glow and ring of a long rain, whichever way it flows', () => {
+    for (const flow of [[0.02, 1], [1, 0], [0, -1]]) {
+      for (const [layer, rect, more] of rains) {
+        const m = river({ flow, ...more })
+        const random = seeded(7)
+        const box = drawnBox(m, rect, layer)
+        // what ThemeMotion draws, as far as the window shows it, must lie in the box
+        let outside = 0
+        const look = (x0, y0, x1, y1) => {
+          const [a, b, c, d] = [Math.max(0, x0), Math.max(0, y0), Math.min(layer.width, x1), Math.min(layer.height, y1)]
+          const seen = a < c && b < d
+          if (seen && (a < box.x || b < box.y || c > box.x + box.width || d > box.y + box.height)) outside++
+        }
+        const streaks = Array.from({ length: 60 }, () => newStreak(m, random)).filter(Boolean)
+        const patches = Array.from({ length: 12 }, () => newPatch(m, random)).filter(Boolean)
+        let ripples = []
+        for (let frame = 0; frame < 900; frame++) {
+          stepStreaks(streaks, m, 1 / 30, random)
+          stepPatches(patches, m, 1 / 30, random)
+          ripples = stepRipples(ripples, 1 / 30)
+          if (frame % 20 === 0) ripples.push(...m.ripples.map((at) => newRipple(at, random)), newRipple(pointOnWater(m.water, random), random))
+          for (const s of streaks) {
+            const head = toScreen(s, rect)
+            const near = 0.35 + s.y
+            const length = rect.height * 0.02 * near * s.speed
+            const [x, y, w] = [head.x - m.flow.x * length, head.y - m.flow.y * length, Math.max(0.8, (rect.width / 1300) * near)]
+            look(Math.min(head.x, x) - w, Math.min(head.y, y) - w, Math.max(head.x, x) + w, Math.max(head.y, y) + w)
+          }
+          for (const p of patches) {
+            const at = toScreen(p, rect)
+            const r = p.size * rect.width
+            look(at.x - r, at.y - r * 0.45, at.x + r, at.y + r * 0.45)
+          }
+          for (const r of ripples) {
+            const at = toScreen(r, rect)
+            const rx = rippleState(r).radius * rect.width
+            const w = Math.max(0.8, rect.width / 1400)
+            look(at.x - rx - w, at.y - rx * 0.32 - w, at.x + rx + w, at.y + rx * 0.32 + w)
+          }
+        }
+        expect(outside, `flow ${flow}, picture ${rect.width} x ${rect.height}`).toBe(0)
+      }
+    }
+  })
+
+  it('is much smaller than the window, in whole pixels, and never reaches out of it', () => {
+    const box = drawnBox(river({ ripples: [] }), covers[0], layer)
+    expect((box.width * box.height) / (layer.width * layer.height)).toBeLessThan(0.5)
+    for (const n of Object.values(box)) expect(Number.isInteger(n)).toBe(true)
+    const all = drawnBox(river({ water: [[0, 0], [1, 0], [1, 1], [0, 1]] }), covers[1], layer)
+    expect(all).toEqual({ x: 0, y: 0, ...layer })
+  })
+
+  it('is the whole window for every other motion, and nothing for water the window does not show', () => {
+    expect(drawnBox({ kind: 'surf' }, covers[0], layer)).toEqual({ x: 0, y: 0, ...layer })
+    expect(drawnBox(null, covers[0], layer)).toEqual({ x: 0, y: 0, ...layer })
+    const gone = drawnBox(river(), { x: 5000, y: 0, width: 1440, height: 810 }, layer)
+    expect(gone.width * gone.height).toBe(0)
   })
 })

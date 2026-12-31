@@ -66,6 +66,22 @@ export function toScreen(p, rect) {
   return { x: rect.x + p.x * rect.width, y: rect.y + p.y * rect.height }
 }
 
+// The part of the layer a motion draws on, in whole CSS pixels. A river's streaks, glows and rings never leave the
+// water by more than the widest ring (0.055 of the picture's width) and the longest streak (0.033 of its height), so
+// its canvas covers just that: HOME's glass cards blur what moves behind them, and a canvas over the whole window had
+// every one of them blurred again for each frame. Any other motion gets the whole layer.
+export function drawnBox(motion, rect, layer) {
+  if (motion?.kind !== 'river') return { x: 0, y: 0, width: layer.width, height: layer.height }
+  const water = bounds([...motion.water, ...motion.ripples])
+  const from = toScreen({ x: water.minX, y: water.minY }, rect)
+  const to = toScreen({ x: water.maxX, y: water.maxY }, rect)
+  const across = 0.06 * rect.width + 4
+  const down = Math.max(0.026 * rect.width, 0.036 * rect.height) + 4
+  const x = Math.max(0, Math.floor(from.x - across))
+  const y = Math.max(0, Math.floor(from.y - down))
+  return { x, y, width: Math.max(0, Math.min(layer.width, Math.ceil(to.x + across)) - x), height: Math.max(0, Math.min(layer.height, Math.ceil(to.y + down)) - y) }
+}
+
 // Is the point inside the polygon (both in the same units)?
 export function inside(p, polygon) {
   let hit = false

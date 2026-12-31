@@ -11,6 +11,7 @@ import {
   along,
   bandSpan,
   brightestPoints,
+  drawnBox,
   foamSpecks,
   newPatch,
   newRipple,
@@ -51,7 +52,8 @@ const motion = computed(() => readMotion(props.theme?.motion))
 const running = computed(() => Boolean(motion.value && props.visible && props.enabled && awake.value && !calm.value))
 
 let image = null // the wallpaper's natural size
-let rect = null // the wallpaper's cover box inside the canvas, in CSS pixels
+let rect = null // the wallpaper's cover box inside the layer, in CSS pixels
+let area = null // the part of the layer the canvas covers (drawnBox)
 let ratio = 1
 let frame = 0
 let last = 0
@@ -140,10 +142,13 @@ function measure() {
   const box = castle.getBoundingClientRect()
   const own = el.getBoundingClientRect()
   ratio = Math.min(window.devicePixelRatio || 1, MAX_RATIO)
-  c.width = Math.round(own.width * ratio)
-  c.height = Math.round(own.height * ratio)
   const wall = coverRect({ width: box.width, height: box.height }, image, props.theme?.wallpaperPosition)
   rect = wall && { ...wall, x: wall.x + box.left - own.left, y: wall.y + box.top - own.top }
+  if (!rect) return
+  area = drawnBox(motion.value, rect, own)
+  c.width = Math.round(area.width * ratio)
+  c.height = Math.round(area.height * ratio)
+  Object.assign(c.style, { left: `${area.x}px`, top: `${area.y}px`, width: `${area.width}px`, height: `${area.height}px` })
 }
 
 // The twinkle's stars, found once in the picture itself (a picture that cannot be read leaves the sky still).
@@ -324,10 +329,10 @@ function tick(now) {
   if (!c || !m || !rect) return
   step(dt)
   const g = c.getContext('2d')
-  g.setTransform(ratio, 0, 0, ratio, 0, 0)
+  g.setTransform(ratio, 0, 0, ratio, -area.x * ratio, -area.y * ratio)
   g.globalCompositeOperation = 'source-over'
   g.globalAlpha = 1
-  g.clearRect(0, 0, c.width / ratio, c.height / ratio)
+  g.clearRect(area.x, area.y, area.width, area.height)
   if (m.kind === 'surf') drawSurf(g, m)
   else if (m.kind === 'river') drawRiver(g, m)
   else if (m.kind === 'shore') drawShore(g, m)
@@ -344,7 +349,9 @@ function stop() {
   cancelAnimationFrame(frame)
   frame = 0
   const c = canvas.value
-  c?.getContext('2d').clearRect(0, 0, c.width, c.height)
+  const g = c?.getContext('2d')
+  g?.setTransform(1, 0, 0, 1, 0, 0)
+  g?.clearRect(0, 0, c.width, c.height)
 }
 
 const onVisibility = () => (awake.value = document.visibilityState === 'visible')
@@ -389,6 +396,9 @@ watch(running, (now) => (now ? (measure(), start()) : stop()))
   pointer-events: none;
 }
 canvas {
+  position: absolute;
+  top: 0;
+  left: 0;
   width: 100%;
   height: 100%;
   display: block;
