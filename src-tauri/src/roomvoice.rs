@@ -164,11 +164,11 @@ fn local_speak(text: &str) -> Result<Vec<u8>, String> {
         .map_err(|_| "the voice server on this computer is not running".to_string())?;
     let status = answer.status().as_u16();
     if !(200..300).contains(&status) {
-        let body: Value = answer.json().unwrap_or(Value::Null);
+        let body: Value = answer.json_within(answer::JSON, Duration::from_secs(90)).unwrap_or(Value::Null);
         let said = body.get("error").and_then(Value::as_str).unwrap_or("the request was refused");
         return Err(format!("the local voice said ({status}): {}", said.chars().take(200).collect::<String>()));
     }
-    let bytes = answer.bytes().map_err(|_| "the local voice could not be read".to_string())?.to_vec();
+    let bytes = answer.bytes_within(answer::ROOM_FILE, Duration::from_secs(90)).map_err(|_| "the local voice could not be read".to_string())?;
     check_voice(&bytes).map_err(|no| no.message)?;
     Ok(bytes)
 }
