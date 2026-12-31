@@ -234,7 +234,8 @@ circle {
 .fill {
   stroke: var(--accent);
   stroke-linecap: round;
-  transition: stroke-dasharray 0.6s ease, stroke 0.4s ease;
+  /* in small steps: the gauges move every three seconds, and a smooth move is drawn as often as the screen can */
+  transition: stroke-dasharray 0.6s steps(9, end), stroke 0.4s steps(6, end);
 }
 
 .fill.memory {

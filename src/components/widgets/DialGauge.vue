@@ -74,7 +74,8 @@ line {
   stroke: var(--accent);
   stroke-width: 5;
   stroke-linecap: round;
-  transition: d 0.6s ease, stroke-dasharray 0.6s ease;
+  /* in small steps, as in GaugeWidget */
+  transition: d 0.6s steps(9, end), stroke-dasharray 0.6s steps(9, end);
 }
 .memory .fill {
   stroke: var(--accent-2, #8cc8ff);

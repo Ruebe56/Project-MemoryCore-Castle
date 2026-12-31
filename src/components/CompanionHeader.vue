@@ -170,19 +170,30 @@ async function toggleMic() {
   border: 3px solid var(--panel-background, #0a1638);
   border-radius: 50%;
   background: #4ade80;
-  box-shadow: 0 0 10px 2px rgba(74, 222, 128, 0.75);
 }
-.online.working {
-  animation: online-pulse 1.4s ease-in-out infinite;
+/* A glow that beats is painted once, on a layer of its own, and only its strength changes, in small steps: a
+   shadow that changes smoothly is painted again for every frame of the screen, 144 times a second on some,
+   and with it all that Chat holds. */
+.online::after,
+.ears::after {
+  content: '';
+  position: absolute;
+  inset: -3px; /* over the border: a shadow starts at the edge */
+  border-radius: 50%;
+  pointer-events: none;
 }
+.online::after { box-shadow: 0 0 10px 2px rgba(74, 222, 128, 0.75); }
+.online.working { animation: online-pulse 1.4s steps(6, end) infinite; }
+.online.working::after { animation: glow-down 1.4s steps(6, end) infinite; }
 @keyframes online-pulse {
-  50% {
-    box-shadow: 0 0 2px 0 rgba(74, 222, 128, 0.35);
-    opacity: 0.7;
-  }
+  50% { opacity: 0.7; }
+}
+@keyframes glow-down {
+  50% { opacity: 0.12; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .online.working { animation: none; }
+  .online.working,
+  .online.working::after { animation: none; }
 }
 /* the ears: a ring just outside the portrait frame, its colour what the listener is doing */
 .ears {
@@ -196,13 +207,17 @@ async function toggleMic() {
   transition: border-color 0.25s, box-shadow 0.25s;
 }
 .ears.listening { --ear: color-mix(in srgb, #4ade80 70%, transparent); }
-.ears.hearing { --ear: #86efac; animation: ears-pulse 0.9s ease-in-out infinite; }
-.ears.thinking { --ear: #b58cff; animation: ears-pulse 1.6s ease-in-out infinite; }
-.ears.speaking { --ear: #60a5fa; animation: ears-pulse 0.8s ease-in-out infinite; }
+.ears::after { box-shadow: 0 0 22px 5px color-mix(in srgb, var(--ear) 70%, transparent); opacity: 0; }
+.ears.hearing { --ear: #86efac; }
+.ears.hearing::after { animation: glow-up 0.9s steps(5, end) infinite; }
+.ears.thinking { --ear: #b58cff; }
+.ears.thinking::after { animation: glow-up 1.6s steps(8, end) infinite; }
+.ears.speaking { --ear: #60a5fa; }
+.ears.speaking::after { animation: glow-up 0.8s steps(5, end) infinite; }
 .ears.muted { --ear: #94a3b8; border-style: dashed; box-shadow: none; }
 .ears.nomic { --ear: #f59e0b; border-style: dashed; box-shadow: none; }
-@keyframes ears-pulse {
-  50% { box-shadow: 0 0 22px 5px color-mix(in srgb, var(--ear) 70%, transparent); }
+@keyframes glow-up {
+  50% { opacity: 1; }
 }
 .mic {
   position: absolute;
