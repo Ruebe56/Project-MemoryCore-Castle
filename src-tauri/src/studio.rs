@@ -62,11 +62,20 @@ fn ext(path: &Path) -> String {
     path.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase()
 }
 
+/// A program's own folder, never a shelf: a hidden one, installed packages, compiled files. A voice engine's
+/// `.venv` kept beside its recordings holds nothing of the member's, and was most of the time a reading took.
+fn programs_own(name: &str) -> bool {
+    name.starts_with('.') || ["node_modules", "__pycache__", "site-packages"].contains(&name)
+}
+
 fn walk(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
     let Ok(entries) = std::fs::read_dir(dir) else { return };
-    for path in entries.flatten().map(|e| e.path()) {
-        if path.is_dir() {
-            if depth < 4 {
+    for entry in entries.flatten() {
+        // the listing says what each thing is; only a link is looked at again
+        let Ok(kind) = entry.file_type() else { continue };
+        let path = entry.path();
+        if kind.is_dir() || (kind.is_symlink() && path.is_dir()) {
+            if depth < 4 && !programs_own(&entry.file_name().to_string_lossy()) {
                 walk(&path, depth + 1, out);
             }
         } else {
@@ -431,6 +440,20 @@ mod tests {
         let studio = library_of(&root, &MADE_HERE);
         assert_eq!(studio.images.len(), 3, "STUDIO's own gallery leaves the adventure's scene in its world");
         assert_eq!((studio.songs.len(), studio.videos.len(), studio.voices.len()), (1, 1, 1));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_programs_own_folders_are_never_walked() {
+        let root = std::env::temp_dir().join(format!("castle-studio-own-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        for dir in ["media-generation/voice/.venv/share", "media-generation/voice/node_modules/kit", "media-generation/voice/__pycache__", "media-generation/voice/takes"] {
+            std::fs::create_dir_all(root.join(dir)).unwrap();
+            std::fs::write(root.join(dir).join("sound.wav"), b"x").unwrap();
+        }
+        let lib = library_of(&root, &MADE_HERE);
+        assert_eq!(lib.voices.len(), 1);
+        assert!(lib.voices[0].path.contains("takes"), "the member's own recordings stay on the shelf");
         let _ = std::fs::remove_dir_all(root);
     }
 
