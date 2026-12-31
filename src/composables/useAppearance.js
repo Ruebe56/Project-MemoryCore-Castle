@@ -1,6 +1,6 @@
 // APPEARANCE's look (the standard picture, today's try-on, the wardrobe and the hairstyles) and how
-// the next picture would be drawn, kept for the whole run. Castle reads them at start-up behind the
-// start-up screen, with a small copy of each picture the closet shows, so the room opens full; the
+// the next picture would be drawn, kept for the whole run. Castle reads them right after HOME is
+// open, with a small copy of each picture the closet shows, so the room opens full; the
 // room then reads them again quietly and swaps in anything new.
 import { ref } from 'vue'
 import { appearanceLook, studioPowers } from '../api/castle.js'

@@ -1,6 +1,6 @@
 // WORLD's facts, kept for the whole run: the settings, the screens plugged in, the member's own worlds,
-// whether each world's pieces are all there, and the crystal's limit line. Castle reads them at
-// start-up behind the start-up screen, so WORLD opens with its cards and screens already there; the
+// whether each world's pieces are all there, and the crystal's limit line. Castle reads them right
+// after HOME is open, so WORLD opens with its cards and screens already there; the
 // room then reads them again quietly (and every few seconds while it is shown) and swaps in anything
 // new. No world is drawn here: this is only the facts.
 import { ref } from 'vue'

@@ -34,6 +34,7 @@ import { loadUserThemes } from './composables/useThemes.js'
 import { prepareAppearance } from './composables/useAppearance.js'
 import { prepareWorld } from './composables/useWorld.js'
 import { loaderBegin, loaderDone, loaderEnd, loaderExpect, loaderRemember } from './loader/loader.js'
+import { oneByOne, timed } from './loader/pieces.js'
 import ModalSheet from './components/ModalSheet.vue'
 import EditionGate from './components/EditionGate.vue'
 // a special edition's COMPANY room: present only when its private overlay is copied in for its build
@@ -104,7 +105,7 @@ import NoticeToasts from './components/NoticeToasts.vue'
 import MeterAlert from './components/MeterAlert.vue'
 import ReportHost from './components/reports/ReportHost.vue'
 import AmbientMusic from './components/AmbientMusic.vue'
-import { entitlementNow, avatarGet, backupNow, backupStatus, dbMemory, dbPlace, dbStart, dbStatus, getSettings, onAutomations, onCalendar, hideCastle, telegramBridgeStatus, discordBridgeStatus, whatsappBridgeStatus, keyStatus, memoryHome, saveSettings, onBackupDone, onStoryOutput, versionSeen } from './api/castle.js'
+import { entitlementNow, avatarGet, backupNow, backupStatus, dbMemory, dbPlace, dbStart, dbStatus, getSettings, onAutomations, onCalendar, hideCastle, telegramBridgeStatus, discordBridgeStatus, whatsappBridgeStatus, keyStatus, memoryHome, saveSettings, onBackupDone, onStoryOutput, versionSeen, startupTimes } from './api/castle.js'
 import { DEFAULT_THEME_ID, applyTheme, builtInThemes, chooseTheme, fromUserFolders, placeStyle, skinClass } from './themes/loader.js'
 
 // The rooms across the top. A room whose MemoryCore feature is not installed stays hidden
@@ -953,16 +954,15 @@ onMounted(async () => {
   }).catch(() => null)
   alertActiveRoom(active.value).catch(() => {})
   // the start-up screen reports what is loading, then goes when it is all in (or after a wait too long)
-  // a room switched off is not prepared; settings and the theme are two pieces, then one per room
-  await loadSettingsAndTheme()
+  // a room switched off is not prepared; settings and the theme are two pieces
+  const times = { page: Math.round(performance.now()) }
+  await timed('settings', loadSettingsAndTheme, 25000, times)
   const roomOn = (id) => rooms.value[id] !== false
-  const rooms_ = ['studio', 'library', 'appearance', 'world', 'automations', 'calendar'].filter(roomOn)
-  loaderExpect(2 + 4 + rooms_.length)
+  loaderExpect(2 + 4 + ['automations', 'calendar'].filter(roomOn).length)
   // each piece has its own limit, so one slow piece (the internet, a first run) never holds the rest
   const piece = (id, label, file, work, limit = 25000) => {
     loaderBegin(id, label, file)
-    const work_ = Promise.resolve().then(work).catch(() => {})
-    return Promise.race([work_, new Promise((resolve) => setTimeout(resolve, limit))]).finally(() => loaderEnd(id))
+    return timed(id, work, limit, times).then(() => loaderEnd(id))
   }
   const folder = memoryFolder.value.split(String.fromCharCode(92)).join('/').split('/').filter(Boolean).pop() ?? ''
   const loading = Promise.allSettled([
@@ -972,16 +972,19 @@ onMounted(async () => {
     // the helpers' Node: the member's own when new enough, else Castle's own, downloaded once; a
     // download still running when the screen leaves carries on, and the helpers work once it lands
     piece('helpers', 'Getting the helpers ready', 'Node', prepareHelpers, 20000),
-    roomOn('studio') && piece('studio', "Preparing STUDIO's gallery", 'media-generation/', () => prepareStudio((done, total) => loaderBegin('studio', 'Making small copies of your pictures', `${done} / ${total}`))),
-    roomOn('appearance') && piece('appearance', 'Hanging up the wardrobe', 'appearance/', () => prepareAppearance((done, total) => loaderBegin('appearance', 'Making small copies of the wardrobe', `${done} / ${total}`))),
-    roomOn('world') && piece('world', 'Counting the screens and worlds', 'screens and worlds', prepareWorld, 8000),
     roomOn('automations') && piece('automations', 'Preparing AUTOMATIONS', 'scheduled jobs', prepareAutomations, 8000),
     roomOn('calendar') && piece('calendar', 'Preparing CALENDAR', 'dated things', prepareCalendar, 8000),
-    roomOn('library') && piece('library', "Opening LIBRARY's shelves", 'my books and the Spiral Library', prepareLibrary, 8000),
   ].filter(Boolean))
-  // long enough for a first start to make a large gallery's small copies; after that it is quick
   await Promise.race([loading, new Promise((resolve) => setTimeout(resolve, 25000))])
   loaderDone()
+  times.home = Math.round(performance.now())
+  // the rooms after HOME (loader/pieces.js); STUDIO last, for a first gallery makes a small copy of every picture
+  oneByOne([
+    { id: 'library', work: prepareLibrary, limit: 8000 },
+    { id: 'world', work: prepareWorld, limit: 8000 },
+    { id: 'appearance', work: () => prepareAppearance(), limit: 25000 },
+    { id: 'studio', work: () => prepareStudio(), limit: 60000 },
+  ].filter((room) => roomOn(room.id)), times).then(() => startupTimes(times)).catch(() => {})
   // the memory changes as the companion writes: read it again every minute
   const automationRefresh = () => { if (rooms.value.automations) prepareAutomations().catch(() => {}) }; automationRefresh()
   refresh = setInterval(() => { loadHome(); if (database.value?.engine?.state === 'stopped') loadDatabase(); if (rooms.value.automations) prepareAutomations().catch(() => {}); if (rooms.value.calendar) refreshCalendarCard(); refreshPending() }, 60000)

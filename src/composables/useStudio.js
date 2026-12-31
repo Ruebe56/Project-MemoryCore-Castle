@@ -1,5 +1,5 @@
 // STUDIO's shelves and powers, kept for the whole run. Castle reads them once at the start (App.vue),
-// behind the start-up screen, so opening STUDIO shows its gallery at once; the room then reads them
+// right after HOME is open, so opening STUDIO shows its gallery at once; the room then reads them
 // again quietly and swaps in anything new. Nothing here blocks: a read runs off the page's thread, and
 // a read already under way is shared rather than started twice. The pictures' small copies come from
 // useThumbs.js.
@@ -28,8 +28,8 @@ function buildThumbs() {
 }
 
 // Everything STUDIO needs to open full: the shelves, the powers and a small copy of every picture,
-// made and decoded. Castle's start-up screen waits on this (and shows its progress), so the room is
-// simply there when it opens; a gallery too large to finish in time carries on in the background.
+// made and decoded. The start-up screen does not wait on this: it runs once HOME is open, last of the
+// rooms, and a gallery too large to finish in time carries on in the background.
 export async function prepareStudio(progress) {
   onThumbProgress = progress ?? null
   try {
