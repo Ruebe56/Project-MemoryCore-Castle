@@ -67,6 +67,12 @@ export function buildItems(entries, waiting = null) {
 }
 
 /**
+ * A row's own key. Every session counts its files afresh, so pictures of two days may carry one id: where the file is
+ * tells them apart.
+ */
+export const rowKey = (item) => `${item.id} ${item.entry?.path ?? item.list?.[0]?.path ?? ''}`
+
+/**
  * A sound the companion showed is a song, not a voice line, when it sits in a music or songs folder,
  * or runs past a minute outside a voice folder.
  */

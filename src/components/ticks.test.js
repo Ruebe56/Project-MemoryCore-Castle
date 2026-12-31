@@ -91,6 +91,22 @@ describe('a line sent with a picture', () => {
   })
 })
 
+describe('the same words again', () => {
+  const queued = { id: 'q', role: 'member', text: 'status', state: 'queued', at: '2026-12-25T10:36:00.000Z' }
+  const taken = { id: 'r', role: 'receipt', text: 'status', state: 'absorbed_mid_turn' }
+  const line = (at) => ({ id: 'n', role: 'member', text: 'status', at })
+
+  it('are the queued message itself when the queue is read, also after a long step', () => {
+    for (const at of ['2026-12-25T10:36:20.000Z', '2026-12-25T11:20:00.000Z']) expect(states(mergeEntries([], [queued, taken, line(at)]))).toEqual([['member', 'status', 'read']])
+    expect(mergeEntries([], [{ ...queued, at: undefined }, line(undefined)]), 'lines without a time, as before').toHaveLength(1)
+  })
+
+  it('are another message a day later, and stand in their own place', () => {
+    const later = mergeEntries([], [queued, taken, { id: 'c', role: 'companion', text: 'All well.' }, line('2026-12-26T08:19:00.000Z')])
+    expect(later.map((m) => m.id)).toEqual(['q', 'c', 'n'])
+  })
+})
+
 describe('a long talk stays light', () => {
   const talk = Array.from({ length: 10 }, (_, n) => [{ id: `m${n}`, role: n % 2 ? 'companion' : 'member', text: `line ${n}` }, { id: `w${n}`, role: 'work', text: 'reads a file' }]).flat()
 

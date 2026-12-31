@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildItems, isCompanionVoice, isMarker, openPlanFile, placeReactions, songOf, soundName, withReaction } from './chatItems.js'
+import { buildItems, isCompanionVoice, isMarker, openPlanFile, placeReactions, rowKey, songOf, soundName, withReaction } from './chatItems.js'
 
 const FILE = 'C:\\Users\\Lyra\\.claude\\plans\\hazy-noodling-meerkat.md'
 const PLAN = '# Work Lv.24 - The Handover\n\n### Phase 1\n- [ ] one'
@@ -141,5 +141,15 @@ describe('the member\'s heart from the phone on the companion\'s bubble', () => 
     kept = withReaction(kept, { platform: 'whatsapp', words: 'Hi', emoji: '❤️', at: 3 })
     expect(kept).toHaveLength(2)
     expect(withReaction(kept, { platform: 'telegram', words: 'Hi', emoji: '', at: 4 })).toHaveLength(1)
+  })
+})
+
+describe("a row's key", () => {
+  it('tells the pictures, voices and films of two sessions apart, whose ids are the same', () => {
+    const made = (role, day) => ({ id: 'claude-1-media-3', role, text: 'view.png', path: `D:/shots/${day}/view.png` })
+    const line = { id: 'claude-1-a', role: 'companion', text: 'Here it is.' }
+    const items = buildItems([made('picture', 'monday'), line, made('picture', 'tuesday'), made('voice', 'tuesday-2'), made('video', 'friday')])
+    expect(new Set(items.map(rowKey)).size).toBe(items.length)
+    expect(rowKey({ kind: 'message', id: 'claude-1-a', entry: line })).toBe(rowKey({ kind: 'message', id: 'claude-1-a', entry: { ...line } }))
   })
 })

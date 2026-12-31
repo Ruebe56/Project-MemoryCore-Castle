@@ -34,6 +34,11 @@ function lastIndex(list, test) {
   return -1
 }
 
+// The queue is read within the turn. A line with the same words much later ("status", "yes") is another message, and
+// was hidden in the old one.
+const QUEUE_READ_WITHIN_MS = 60 * 60 * 1000
+const longBefore = (m, e) => Date.parse(e.at) - Date.parse(m.at) > QUEUE_READ_WITHIN_MS
+
 // Folds a poll's new entries into the list.
 export function mergeEntries(list, incoming) {
   const out = [...list]
@@ -55,7 +60,7 @@ export function mergeEntries(list, incoming) {
         continue
       }
       // the companion's next turn's words: when they came from the queue they are already shown
-      const queued = lastIndex(out, (m) => m.fromQueue && !m.answered && sameWords(m.text, e.text))
+      const queued = lastIndex(out, (m) => m.fromQueue && !m.answered && sameWords(m.text, e.text) && !longBefore(m, e))
       if (queued >= 0) {
         out[queued] = { ...out[queued], state: 'read', answered: true }
         continue

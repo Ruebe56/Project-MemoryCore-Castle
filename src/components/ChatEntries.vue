@@ -3,7 +3,7 @@ import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import MarkdownText from './MarkdownText.vue'
 import ToLatestButton from './ToLatestButton.vue'
 import { chooseLine, isDesignGroup } from './designpick.js'
-import { isCompanionVoice, songOf, soundName } from './chatItems.js'
+import { isCompanionVoice, rowKey, songOf, soundName } from './chatItems.js'
 import { readsClaudeScreen } from './providers.js'
 import { voiceLevel } from './sound.js'
 import { chipTitle, chipWords } from './devchips.js'
@@ -163,7 +163,7 @@ defineExpose({ nearBottom, toBottom, holdPlace })
     </p>
 
     <button v-if="earlier" type="button" class="link earlier" :disabled="readingEarlier" @click="emit('earlier')">{{ readingEarlier ? 'Reading…' : 'Earlier messages' }}</button>
-    <template v-for="item in items" :key="item.id">
+    <template v-for="item in items" :key="rowKey(item)">
       <div v-if="item.kind === 'message'" class="row" :class="item.entry.role">
         <div class="bubble" :class="item.dev?.length ? `dev dev-${item.dev[0].state}` : null">
           <span v-if="item.entry.by" class="by">{{ item.entry.by }}</span>
