@@ -325,6 +325,9 @@ pub fn connect_words(access: &Access, error: &mysql::Error) -> String {
 }
 
 fn connect_to(access: &Access, database: Option<&str>) -> Result<Conn, String> {
+    if on_this_computer(&access.host) {
+        crate::db::wait_while_waking(access.port, crate::db::WAKE_WAIT);
+    }
     Conn::new(Opts::from(opts_for(access, database))).map_err(|e| connect_words(access, &e))
 }
 

@@ -955,19 +955,19 @@ onMounted(async () => {
   alertActiveRoom(active.value).catch(() => {})
   // the start-up screen reports what is loading, then goes when it is all in (or after a wait too long)
   // a room switched off is not prepared; settings and the theme are two pieces
-  const times = { page: Math.round(performance.now()) }
-  await timed('settings', loadSettingsAndTheme, 25000, times)
+  const moments = { page: Math.round(performance.now()) }
+  const took = {}
+  await timed('settings', loadSettingsAndTheme, 25000, took)
   const roomOn = (id) => rooms.value[id] !== false
-  loaderExpect(2 + 4 + ['automations', 'calendar'].filter(roomOn).length)
+  loaderExpect(2 + 3 + ['automations', 'calendar'].filter(roomOn).length)
   // each piece has its own limit, so one slow piece (the internet, a first run) never holds the rest
   const piece = (id, label, file, work, limit = 25000) => {
     loaderBegin(id, label, file)
-    return timed(id, work, limit, times).then(() => loaderEnd(id))
+    return timed(id, work, limit, took).then(() => loaderEnd(id))
   }
   const folder = memoryFolder.value.split(String.fromCharCode(92)).join('/').split('/').filter(Boolean).pop() ?? ''
   const loading = Promise.allSettled([
     piece('memory', 'Reading your memory', folder, loadHome),
-    piece('backup', 'Checking the backup', 'backup status', loadBackup),
     piece('database', 'Waking the memory database', 'memory database', loadDatabase),
     // the helpers' Node: the member's own when new enough, else Castle's own, downloaded once; a
     // download still running when the screen leaves carries on, and the helpers work once it lands
@@ -977,14 +977,16 @@ onMounted(async () => {
   ].filter(Boolean))
   await Promise.race([loading, new Promise((resolve) => setTimeout(resolve, 25000))])
   loaderDone()
-  times.home = Math.round(performance.now())
-  // the rooms after HOME (loader/pieces.js); STUDIO last, for a first gallery makes a small copy of every picture
+  moments.home = Math.round(performance.now())
+  // GitHub is asked now, and the BACKUP card says so meanwhile; then the rooms (loader/pieces.js), STUDIO last,
+  // for a first gallery makes a small copy of every picture
+  const backupRead = timed('backup', loadBackup, 25000, took)
   oneByOne([
     { id: 'library', work: prepareLibrary, limit: 8000 },
     { id: 'world', work: prepareWorld, limit: 8000 },
     { id: 'appearance', work: () => prepareAppearance(), limit: 25000 },
     { id: 'studio', work: () => prepareStudio(), limit: 60000 },
-  ].filter((room) => roomOn(room.id)), times).then(() => startupTimes(times)).catch(() => {})
+  ].filter((room) => roomOn(room.id)), took).then(() => backupRead).then(() => startupTimes({ origin: performance.timeOrigin, moments, took })).catch(() => {})
   // the memory changes as the companion writes: read it again every minute
   const automationRefresh = () => { if (rooms.value.automations) prepareAutomations().catch(() => {}) }; automationRefresh()
   refresh = setInterval(() => { loadHome(); if (database.value?.engine?.state === 'stopped') loadDatabase(); if (rooms.value.automations) prepareAutomations().catch(() => {}); if (rooms.value.calendar) refreshCalendarCard(); refreshPending() }, 60000)

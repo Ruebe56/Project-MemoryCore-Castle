@@ -105,7 +105,7 @@ It ships inside Castle, so it works without the internet and always speaks of th
 
 ### The start-up screen
 
-When Castle opens it shows a start-up screen: a picture, a funny line, a progress bar, what it is loading (your settings, your theme, your memory, the backup, the memory database and the helpers) and the version of Castle. It waits only for what HOME shows. LIBRARY, WORLD, APPEARANCE and STUDIO get ready just after, one after another, so they are usually full by the time you open them; the first time, STUDIO makes small copies of your pictures while you are already on HOME. If something is slow, Castle opens anyway after a while and finishes in the background. A theme can dress the screen with its own picture and words (see Themes below).
+When Castle opens it shows a start-up screen: a picture, a funny line, a progress bar, what it is loading (your settings, your theme, your memory, the memory database and the helpers) and the version of Castle. It waits only for what is on this computer and HOME shows. The BACKUP card asks GitHub once HOME is open, and LIBRARY, WORLD, APPEARANCE and STUDIO get ready just after, one after another, so they are usually full by the time you open them; the first time, STUDIO makes small copies of your pictures while you are already on HOME. If something is slow, Castle opens anyway after a while and finishes in the background. A theme can dress the screen with its own picture and words (see Themes below).
 
 ### The helpers
 

@@ -1207,6 +1207,7 @@ macro_rules! castle_handlers {
 }
 
 pub fn run() {
+    startup_times::begin();
     // before any secure connection, in every way this program starts
     tls::choose();
     // `memorycore-castle.exe --memory <verb> ...` is the companion's door to the memory
@@ -1318,6 +1319,7 @@ pub fn run() {
                 Some(folder) => folder,
                 None => app.path().app_config_dir()?,
             };
+            startup_times::mark("setup");
             roomalert::register_address();
             cmd_projectdb::start_sweeper(app.handle().clone());
             alerts::start(app.handle());
@@ -1347,6 +1349,8 @@ pub fn run() {
                 });
             }
             app.manage(store);
+            // the memory's database before everything else: HOME waits for it and for nothing slower
+            db::start_with_castle(app.handle());
             // BROWSER's tabs as the member left them wait for the browser to come up (S-1126-4)
             browser_session::start(app.handle());
             // the browser's downloads list, from the settings folder
@@ -1428,7 +1432,7 @@ pub fn run() {
             sentinel::start(app.handle());
             sentinel::network::listen(app.handle());
             automations::start(app.handle());
-            db::start_with_castle(app.handle());
+            startup_times::mark("setup-done");
             // a first launch carrying --photo-edit is PHOTO's door too, not only a second instance: the
             // ask is answered and waits for PHOTO's page; the page is not listening yet, so the room is
             // asked for again once the window has had time to come up

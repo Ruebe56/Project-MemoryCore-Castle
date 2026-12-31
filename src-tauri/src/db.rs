@@ -19,6 +19,7 @@ use std::io::Read;
 use std::net::{SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::{Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager, State};
 
@@ -41,6 +42,13 @@ pub const INSTALL_EVENT: &str = "castle://db-install";
 pub const HOME_VAR: &str = "CASTLE_DB_HOME";
 
 const START_LIMIT: Duration = Duration::from_secs(20);
+
+/// How long a knock on the engine's port waits while it starts. Windows says "nobody there" only after two
+/// seconds, so a closed port always costs the whole wait; an open one on this computer answers at once.
+const KNOCK: Duration = Duration::from_millis(100);
+
+/// How long a reader waits for an engine on its way up: as long as it would for the connection itself.
+pub const WAKE_WAIT: Duration = Duration::from_secs(5);
 
 /// What the database engine is right now, for Settings and the HOME card.
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -198,8 +206,12 @@ pub fn installed(home: &Path) -> bool {
 
 /// Who holds 127.0.0.1:<port>: free, a MySQL that greets, or something else.
 pub fn probe_port(port: u16) -> PortUse {
+    probe_within(port, Duration::from_millis(400))
+}
+
+fn probe_within(port: u16, wait: Duration) -> PortUse {
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
-    let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(400)) else {
+    let Ok(mut stream) = TcpStream::connect_timeout(&addr, wait) else {
         return PortUse::Free;
     };
     let _ = stream.set_read_timeout(Some(Duration::from_millis(800)));
@@ -354,7 +366,7 @@ pub fn start(home: &Path, port: u16) -> Result<(), String> {
     if !installed(home) {
         return Err("The database is not installed yet.".into());
     }
-    match probe_port(port) {
+    match probe_within(port, KNOCK) {
         PortUse::MySql => return Ok(()),
         PortUse::Other => return Err(port_busy_line(port)),
         PortUse::Free => {}
@@ -365,10 +377,10 @@ pub fn start(home: &Path, port: u16) -> Result<(), String> {
     command.spawn().map_err(|_| "The database could not be started.".to_string())?;
     let started = Instant::now();
     while started.elapsed() < START_LIMIT {
-        if probe_port(port) == PortUse::MySql {
+        if probe_within(port, KNOCK) == PortUse::MySql {
             return Ok(());
         }
-        std::thread::sleep(Duration::from_millis(250));
+        std::thread::sleep(Duration::from_millis(50));
     }
     Err("The database did not answer within 20 seconds.".into())
 }
@@ -427,7 +439,14 @@ fn remember(store: &SettingsStore, port: Option<u16>, external: bool) -> Result<
 
 #[tauri::command]
 pub async fn db_status(app: AppHandle) -> DbView {
-    tauri::async_runtime::spawn_blocking(move || view_of(&app.state::<SettingsStore>())).await.expect("db status")
+    tauri::async_runtime::spawn_blocking(move || {
+        let store = app.state::<SettingsStore>();
+        // asked while the engine wakes, HOME would say "Stopped"
+        wait_while_waking(store.get().db_port.unwrap_or(PREFERRED_PORT), WAKE_WAIT);
+        view_of(&store)
+    })
+    .await
+    .expect("db status")
 }
 
 /// Install: download, check, unpack, make the data folder, then start. The port is chosen once.
@@ -828,10 +847,12 @@ fn stop_own(home: &Path, port: u16) -> Result<(), String> {
 /// When Castle opens: its own installed engine starts by itself, quietly, off the main thread.
 pub fn start_with_castle(app: &AppHandle) {
     let app = app.clone();
+    let s = app.state::<SettingsStore>().get();
+    let home = home();
+    let port = s.db_port.unwrap_or(PREFERRED_PORT);
+    // said before the thread begins, so nobody who reads the memory first misses it
+    let waking = (!s.db_external && installed(&home)).then(|| Waking::begin(port));
     std::thread::spawn(move || {
-        let s = app.state::<SettingsStore>().get();
-        let home = home();
-        crate::memplace::sweep_dumps(&std::env::temp_dir());
         let text = s.memory_folder.as_ref().and_then(|f| std::fs::read_to_string(Path::new(f).join(".env")).ok()).unwrap_or_default();
         let elsewhere = crate::memdb::access_from_env(&text).is_some_and(|a| !knows(&s, installed(&home), &a));
         if s.db_external || elsewhere {
@@ -843,14 +864,47 @@ pub fn start_with_castle(app: &AppHandle) {
         if !installed(&home) {
             return;
         }
-        if let Err(why) = start(&home, s.db_port.unwrap_or(PREFERRED_PORT)) {
+        crate::startup_times::mark("database-asked");
+        let started = start(&home, port);
+        drop(waking);
+        if let Err(why) = started {
             eprintln!("MemoryCore Castle: the database did not start: {why}");
             return;
         }
+        crate::startup_times::mark("database-ready");
+        crate::memplace::sweep_dumps(&std::env::temp_dir());
         if !elsewhere {
             settle_skills(&app, &s);
         }
     });
+}
+
+/// The port of Castle's own engine while it is on its way up.
+static WAKING: Mutex<Option<u16>> = Mutex::new(None);
+static AWAKE: Condvar = Condvar::new();
+
+/// From `begin` until it is dropped, however the start ended.
+struct Waking;
+
+impl Waking {
+    fn begin(port: u16) -> Waking {
+        *WAKING.lock().unwrap_or_else(PoisonError::into_inner) = Some(port);
+        Waking
+    }
+}
+
+impl Drop for Waking {
+    fn drop(&mut self) {
+        *WAKING.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        AWAKE.notify_all();
+    }
+}
+
+/// Waits while Castle's own engine on this port is on its way up, `limit` at most. A card that read too
+/// early stood empty until its next look a minute later, and NOTES looks only once.
+pub fn wait_while_waking(port: u16, limit: Duration) {
+    let waking = WAKING.lock().unwrap_or_else(PoisonError::into_inner);
+    drop(AWAKE.wait_timeout_while(waking, limit, |waking| *waking == Some(port)));
 }
 
 /// The skills on disk and in the database made the same (a file someone deleted comes back,
@@ -911,6 +965,29 @@ mod tests {
         assert_eq!(choose_port(|p| if p == 3306 { PortUse::MySql } else { PortUse::Free }), Some(3307));
         assert_eq!(choose_port(|p| if p <= 3308 { PortUse::Other } else { PortUse::Free }), Some(3309));
         assert_eq!(choose_port(|_| PortUse::Other), None);
+    }
+
+    #[test]
+    fn a_reader_waits_for_an_engine_on_its_way_up_and_for_no_other() {
+        let took = |port| {
+            let from = Instant::now();
+            wait_while_waking(port, Duration::from_millis(2000));
+            from.elapsed()
+        };
+        assert!(took(39_991) < Duration::from_millis(500), "nothing is waking");
+        let waking = Waking::begin(39_991);
+        assert!(took(39_992) < Duration::from_millis(500), "another port's database is not held up");
+        let up = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            drop(waking);
+        });
+        let waited = took(39_991);
+        assert!(waited >= Duration::from_millis(250) && waited < Duration::from_millis(1500), "{waited:?}");
+        up.join().unwrap();
+        let _stuck = Waking::begin(39_991);
+        let from = Instant::now();
+        wait_while_waking(39_991, Duration::from_millis(200));
+        assert!(from.elapsed() < Duration::from_millis(1500), "an engine that never comes holds nobody for ever");
     }
 
     #[test]

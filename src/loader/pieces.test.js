@@ -20,11 +20,11 @@ describe('the pieces of the start', () => {
     expect(seen).toEqual(['library begins', 'library ends', 'studio begins', 'studio ends'])
   })
 
-  it('HOME waits for no room it does not show', () => {
+  it('HOME waits for no room it does not show, and not for the internet', () => {
     const app = readFileSync(new URL('../App.vue', import.meta.url), 'utf8')
     const before = app.slice(app.indexOf('const loading = Promise.allSettled(['), app.indexOf('loaderDone()'))
     const after = app.slice(app.indexOf('loaderDone()'))
-    for (const work of ['prepareStudio', 'prepareAppearance', 'prepareWorld', 'prepareLibrary']) {
+    for (const work of ['prepareStudio', 'prepareAppearance', 'prepareWorld', 'prepareLibrary', 'loadBackup']) {
       expect(before).not.toContain(work)
       expect(after).toContain(work)
     }
