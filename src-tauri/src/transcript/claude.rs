@@ -134,30 +134,91 @@ pub fn own_session_id() -> Option<String> {
 /// How long after a turn Castle sent a record born in the folder counts as that turn's.
 pub const CLEAR_GRACE: Duration = Duration::from_secs(20);
 
+/// How much of a record's beginning is read to learn which talk it came from: the line stands
+/// among the first few, before anything that was said.
+const HEAD: u64 = 16 * 1024;
+
+/// How long the old record may still be written after the new one is born. Claude Code closes the
+/// old one with a line or two (its costs) while the new one already exists: 15 ms on 2027-01-02,
+/// and Chat stayed with a talk that was over.
+const LAST_WORDS: Duration = Duration::from_secs(2);
+
+/// Whether a record's beginning says it went on from `id` after a /clear: Claude Code's own
+/// `{"type":"derived-from","sessions":[{"id":"...","via":"clear"}]}`. Pure.
+fn cleared_from(head: &str, id: &str) -> bool {
+    head.lines()
+        .filter(|line| line.contains("\"derived-from\""))
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .filter(|line| line["type"] == "derived-from")
+        .any(|line| line["sessions"].as_array().is_some_and(|from| from.iter().any(|s| s["id"] == id && s["via"] == "clear")))
+}
+
+/// Every record of a folder with its birth and size. Taken from the folder's own list, without
+/// opening a single file: Chat asks this at every look, and a year of talks is hundreds of files.
+fn records_born(dir: &Path) -> Vec<(PathBuf, SystemTime, u64)> {
+    let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
+    entries
+        .flatten()
+        .filter(|e| Path::new(&e.file_name()).extension().and_then(|x| x.to_str()) == Some("jsonl"))
+        .filter_map(|e| {
+            let meta = e.metadata().ok()?;
+            Some((e.path(), meta.created().ok()?, meta.len()))
+        })
+        .collect()
+}
+
+/// The talk `id` went on as after its last /clear, by the records' own words; None when it was
+/// never cleared. Only records born after the one in hand are opened, and only their beginning.
+pub fn after_clears(dir: &Path, id: &str) -> Option<String> {
+    after_clears_among(&records_born(dir), id)
+}
+
+fn after_clears_among(records: &[(PathBuf, SystemTime, u64)], id: &str) -> Option<String> {
+    use std::io::Read;
+    let name = |path: &Path| path.file_stem().and_then(|x| x.to_str()).map(str::to_string);
+    let mut now = id.to_string();
+    // a talk cleared more often than this in one go is a circle, not a chain
+    for _ in 0..64 {
+        let since = records.iter().find(|(p, _, _)| name(p).as_deref() == Some(now.as_str()))?.1;
+        let next = records
+            .iter()
+            .filter(|(p, born, _)| *born >= since && name(p).as_deref() != Some(now.as_str()))
+            .filter(|(p, _, _)| {
+                let mut head = Vec::new();
+                std::fs::File::open(p).and_then(|f| f.take(HEAD).read_to_end(&mut head)).is_ok() && cleared_from(&String::from_utf8_lossy(&head), &now)
+            })
+            .max_by_key(|(_, born, _)| *born)
+            .and_then(|(p, _, _)| name(p));
+        let Some(next) = next else { break };
+        now = next;
+    }
+    (now != id).then_some(now)
+}
+
 /// After a /clear Claude Code goes on under a new id, in a new record, and Chat pinned to the
-/// old one would never see another line. The pin moves to a record Castle caused: born within
-/// CLEAR_GRACE after a turn Castle sent (`enters`), and after the pinned record's last write (the
-/// old talk went quiet). A conversation the member starts in a terminal of their own in the same
-/// folder is not born of Castle's turn, and Castle's own record keeps growing beside it, so the
-/// pin stays. Returns the new id when the pin moved.
+/// old one would never see another line. The pin moves to the record that says itself it came from
+/// the pinned one by a /clear. An older Claude Code does not say so; then to a record Castle
+/// caused: born within CLEAR_GRACE after a turn Castle sent (`enters`), and after the pinned
+/// record's last write (the old talk went quiet, but for its LAST_WORDS). A conversation the
+/// member starts in a terminal of their own in the same folder is not born of Castle's turn, and
+/// Castle's own record keeps growing beside it, so the pin stays. Returns the new id when the pin
+/// moved.
 pub fn follow_clear(folder: &Path, enters: &[SystemTime]) -> Option<String> {
     let (dir, id) = OWN_SESSION.lock().ok()?.clone()?;
-    if dir != folder || enters.is_empty() {
+    if dir != folder {
+        return None;
+    }
+    let records = records_born(&dir);
+    if let Some(new_id) = after_clears_among(&records, &id) {
+        set_own_session(dir, new_id.clone());
+        return Some(new_id);
+    }
+    if enters.is_empty() {
         return None;
     }
     let pinned = dir.join(format!("{id}.jsonl"));
     let quiet_since = pinned.metadata().and_then(|m| m.modified()).ok()?;
-    let candidates: Vec<(PathBuf, SystemTime, u64)> = std::fs::read_dir(&dir)
-        .ok()?
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.extension().and_then(|x| x.to_str()) == Some("jsonl"))
-        .filter_map(|p| {
-            let meta = p.metadata().ok()?;
-            Some((p, meta.created().ok()?, meta.len()))
-        })
-        .collect();
-    let found = pick_cleared(candidates, &pinned, quiet_since, enters)?;
+    let found = pick_cleared(records, &pinned, quiet_since, enters)?;
     let new_id = found.file_stem()?.to_str()?.to_string();
     set_own_session(dir, new_id.clone());
     Some(new_id)
@@ -175,7 +236,7 @@ pub fn born_after_a_turn(born: SystemTime, enters: &[SystemTime]) -> bool {
 fn pick_cleared(candidates: Vec<(PathBuf, SystemTime, u64)>, pinned: &Path, quiet_since: SystemTime, enters: &[SystemTime]) -> Option<PathBuf> {
     candidates
         .into_iter()
-        .filter(|(path, born, len)| path != pinned && *born > quiet_since && *len <= FALLBACK_LIMIT && born_after_a_turn(*born, enters))
+        .filter(|(path, born, len)| path != pinned && *born + LAST_WORDS > quiet_since && *len <= FALLBACK_LIMIT && born_after_a_turn(*born, enters))
         .max_by_key(|(_, born, _)| *born)
         .map(|(path, _, _)| path)
 }
@@ -657,6 +718,8 @@ mod tests {
         assert_eq!(pick_cleared(vec![cleared.clone()], &pinned, at(90), &[at(100), at(104)]), Some(PathBuf::from("new.jsonl")));
         // no turn of Castle's near its birth: the member's own terminal
         assert_eq!(pick_cleared(vec![cleared.clone()], &pinned, at(90), &[at(10)]), None);
+        // the old record got its last line a moment after the new one was born: still the cleared talk
+        assert_eq!(pick_cleared(vec![cleared.clone()], &pinned, at(105) + Duration::from_millis(15), &[at(100), at(104)]), Some(PathBuf::from("new.jsonl")));
         // the old record kept growing after it was born: both talks are alive, the pin stays
         assert_eq!(pick_cleared(vec![cleared.clone()], &pinned, at(110), &[at(100)]), None);
         // the pinned record itself is never "a new one", and an outsized record is never taken
@@ -667,6 +730,58 @@ mod tests {
         // two cleared records (two /clear in a row): the newest is the talk now
         let second = (PathBuf::from("newer.jsonl"), at(130), 10);
         assert_eq!(pick_cleared(vec![cleared, second], &pinned, at(90), &[at(100), at(125)]), Some(PathBuf::from("newer.jsonl")));
+    }
+
+    /// The first lines of a record as Claude Code 2.1 writes them after a /clear.
+    fn cleared_head(id: &str, from: &str, via: &str) -> String {
+        format!(
+            "{{\"type\":\"mode\",\"mode\":\"normal\",\"sessionId\":\"{id}\"}}\n{{\"type\":\"derived-from\",\"v\":1,\"sessionId\":\"{id}\",\"sessions\":[{{\"type\":\"claude_code_session\",\"id\":\"{from}\",\"via\":\"{via}\"}}]}}\n"
+        )
+    }
+
+    #[test]
+    fn a_record_says_itself_which_talk_a_clear_came_from() {
+        let (old, new) = ("84e22bf0-0000-4000-8000-000000000001", "4ea0a397-0000-4000-8000-000000000002");
+        assert!(cleared_from(&cleared_head(new, old, "clear"), old));
+        // another talk's, a fork of the same one, and a talk that only speaks about such a line
+        assert!(!cleared_from(&cleared_head(new, "11111111-0000-4000-8000-000000000003", "clear"), old));
+        assert!(!cleared_from(&cleared_head(new, old, "fork"), old));
+        let said = serde_json::json!({ "type": "user", "message": { "content": cleared_head(new, old, "clear") } }).to_string();
+        assert!(!cleared_from(&said, old));
+        // the line was not written whole yet: the next look finds it
+        assert!(!cleared_from(&cleared_head(new, old, "clear")[..120], old));
+    }
+
+    #[test]
+    fn a_cleared_talk_is_found_through_every_clear_and_a_terminals_own_talk_is_not() {
+        let dir = std::env::temp_dir().join(format!("castle-clears-{}", crate::resume::new_id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let ids: Vec<String> = (0..4).map(|_| crate::resume::new_id()).collect();
+        let write = |id: &str, text: String| std::fs::write(dir.join(format!("{id}.jsonl")), text).unwrap();
+        write(&ids[0], "{\"type\":\"mode\"}\n".into());
+        assert_eq!(after_clears(&dir, &ids[0]), None, "never cleared");
+        std::thread::sleep(Duration::from_millis(30));
+        write(&ids[3], "{\"type\":\"mode\"}\n".into());
+        assert_eq!(after_clears(&dir, &ids[0]), None, "the member's own terminal");
+        write(&ids[1], cleared_head(&ids[1], &ids[0], "clear"));
+        // the old record is written once more after the new one is born: it does not matter here
+        write(&ids[0], "{\"type\":\"mode\"}\n{\"type\":\"cost-state\"}\n".into());
+        assert_eq!(after_clears(&dir, &ids[0]).as_ref(), Some(&ids[1]));
+        std::thread::sleep(Duration::from_millis(30));
+        write(&ids[2], cleared_head(&ids[2], &ids[1], "clear"));
+        assert_eq!(after_clears(&dir, &ids[0]).as_ref(), Some(&ids[2]), "two clears in a row");
+        assert_eq!(after_clears(&dir, &ids[2]), None);
+        assert_eq!(after_clears(&dir, "00000000-0000-4000-8000-00000000000f"), None, "no such record");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Manual: which talk a real one went on as. CASTLE_TEST_RECORDS = the folder of its records, CASTLE_TEST_ID = its id.
+    #[test]
+    #[ignore]
+    fn real_cleared_talk() {
+        let (Ok(dir), Ok(id)) = (std::env::var("CASTLE_TEST_RECORDS"), std::env::var("CASTLE_TEST_ID")) else { return };
+        let started = std::time::Instant::now();
+        println!("{id} went on as {:?}, looked up in {:?}", after_clears(Path::new(&dir), &id), started.elapsed());
     }
 
     #[test]

@@ -175,14 +175,19 @@ pub fn plan(store: &SettingsStore, cli: Cli, folder: &Path, allow_resume: bool, 
         }
     };
     let now = SystemTime::now();
-    let resumable = remembered.map(|r| r.id).filter(|id| record(id).is_some_and(|m| resumes(start, m.modified().ok(), now)));
+    // the talk may have gone on under another id after a /clear nobody followed: that one is picked up
+    let remembered = remembered.map(|r| match cli {
+        Cli::Claude => claude_records(folder).and_then(|dir| claude::after_clears(&dir, &r.id)).unwrap_or(r.id),
+        Cli::Codex | Cli::Gemini | Cli::Grok => r.id,
+    });
+    let resumable = remembered.filter(|id| record(id).is_some_and(|m| resumes(start, m.modified().ok(), now)));
     let fresh = new_id();
     let args = args_for(cli, resumable.as_deref(), &fresh);
     if cli.pins_id() {
         // Claude Code and Grok take the id we give it, so the record is known exactly: Chat and
         // the provider switch follow that file and never guess among the folder's records.
         let id = resumable.clone().unwrap_or_else(|| fresh.clone());
-        if resumable.is_none() {
+        if saved.of(cli).as_ref().map(|r| r.id.as_str()) != Some(id.as_str()) || resumable.is_none() {
             remember(store, cli, &id, folder);
         }
         match cli {
